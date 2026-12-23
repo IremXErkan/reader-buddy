@@ -376,6 +376,28 @@ export function createReaderChat({ context, accounts, send, characters, speech, 
         }
     }
 
+    /** Puts another account of a provider in use; `said` is what the panel says then. */
+    const changeAccount = (id, { number }, said) => run(async signal => {
+        status.textContent = t('chatPanel.switching');
+        for await (const _ of send(id, 'switch', { account: number }, signal)) signal.throwIfAborted();
+        await load(signal, false);
+        status.textContent = t(said, { n: number });
+    });
+
+    /** The quota of the account in use is used up: the reader decides whether another one goes on. */
+    function offerOthers() {
+        const id = provider.value;
+        for (const other of connected.find(item => item.id === id)?.others || []) {
+            const go = document.createElement('button');
+            go.type = 'button';
+            go.className = 'ai-go-on';
+            go.textContent = t('chatPanel.goOnWith', { n: other.number });
+            go.title = other.name || '';
+            go.onclick = () => changeAccount(id, other, 'chatPanel.switchedAsk');
+            status.append(' ', go);
+        }
+    }
+
     async function run(task) {
         if (operation) return;
         const controller = operation = new AbortController();
@@ -383,7 +405,10 @@ export function createReaderChat({ context, accounts, send, characters, speech, 
         update();
         try { await task(controller.signal); }
         catch (error) {
-            if (operation === controller) status.textContent = controller.signal.aborted ? t('chatPanel.cancelled') : error.message;
+            if (operation === controller) {
+                status.textContent = controller.signal.aborted ? t('chatPanel.cancelled') : error.message;
+                if (error.limited && !controller.signal.aborted) offerOthers();
+            }
         } finally {
             if (operation === controller) {
                 operation = null;
@@ -395,13 +420,15 @@ export function createReaderChat({ context, accounts, send, characters, speech, 
     }
 
     const chatBook = () => current?.canonicalId || current?.bookId || null;
-    const loadCharacters = () => character.load({
-        bookId: chatBook() || (character.selected() && chats.find(c => c.id === activeChatId)?.bookId) || null,
-        spoilerMode: draft.spoilerMode
-    });
+    /** The book whose characters are offered: the open one, or in the library the one the character is from. */
+    const characterBook = () => chatBook()
+        || (character.selected() && (chats.find(c => c.id === activeChatId)?.bookId || character.bookId)) || null;
+    const loadCharacters = () => character.load({ bookId: characterBook(), spoilerMode: draft.spoilerMode });
 
-    /** The list follows the open chat's spoiler setting. */
-    const syncCharacters = () => { if (character.spoilerMode !== draft.spoilerMode) void loadCharacters(); };
+    /** The list follows the open chat: its spoiler setting and, with a character, the book they are from. */
+    const syncCharacters = () => {
+        if (character.spoilerMode !== draft.spoilerMode || (character.selected() && character.bookId !== characterBook())) void loadCharacters();
+    };
 
     /** Someone else was picked: their last chat about this book goes on, or a new one begins. */
     function talkTo(picked) {
@@ -555,6 +582,30 @@ export function createReaderChat({ context, accounts, send, characters, speech, 
         renderConnections();
     }
 
+    /** The accounts of a provider that wait beside the one in use, and the way to add one. */
+    function accountList(row, actions, item, startAction) {
+        const small = (text, handler) => {
+            const node = document.createElement('button');
+            node.type = 'button';
+            node.className = 'ai-conn-secondary';
+            node.textContent = text;
+            node.onclick = handler;
+            return node;
+        };
+        const line = (key, { number, name }, ...buttons) => {
+            const node = document.createElement('div'), text = document.createElement('span');
+            node.className = 'ai-conn-account';
+            text.textContent = [t('chatPanel.' + key, { n: number }), name].filter(Boolean).join(' · ');
+            node.append(text, ...buttons);
+            return node;
+        };
+        const method = item.id === 'gemini' ? { method: item.piMode === 'ultra' ? 'ultra' : 'pro' } : {};
+        if (item.others.length) row.append(line('accountInUse', item.account), ...item.others.map(other => line('accountWaiting', other,
+            small(t('chatPanel.useAccount'), () => changeAccount(item.id, other, 'chatPanel.switched')),
+            small(t('chatPanel.removeAccount'), () => startAction('disconnect', 'pi', t('chatPanel.disconnecting'), { account: other.number })))));
+        actions.append(small(t('chatPanel.addAccount'), () => startAction('connect', 'pi', t('chatPanel.preparingSignIn', { name: item.name }), { add: true, ...method })));
+    }
+
     function renderConnections() {
         const rows = el('ai-connections');
         rows.replaceChildren();
@@ -605,7 +656,7 @@ export function createReaderChat({ context, accounts, send, characters, speech, 
                     }
                 }
                 clearLogin();
-                if (targetAction === 'disconnect' && preferred === item.id) preferred = null;
+                if (targetAction === 'disconnect' && !extra.account && preferred === item.id) preferred = null;
                 await load(signal, false);
                 status.textContent = targetAction === 'disconnect'
                     ? t('chatPanel.disconnected')
@@ -655,6 +706,7 @@ export function createReaderChat({ context, accounts, send, characters, speech, 
             }
 
             row.append(name, state, actions);
+            if (item.linked && item.others) accountList(row, actions, item, startAction);
             rows.append(row);
         }
     }
@@ -672,7 +724,7 @@ export function createReaderChat({ context, accounts, send, characters, speech, 
                 chatId: activeChatId,
                 model: model.value,
                 excerpt: passage.value,
-                bookId: current.bookId,
+                bookId: current.bookId || (activeChatId ? undefined : characterBook() || undefined),
                 question: question.value.trim(),
                 page: current.page,
                 section: current.section,

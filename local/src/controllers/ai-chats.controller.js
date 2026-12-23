@@ -182,7 +182,7 @@ function createAiChatsController({ coordinator, piDriver, chatStore, chatBooks, 
                 if (!res.destroyed) res.end();
             } else {
                 const error = err.statusCode ? err : httpError(500, t('server.noAnswer'));
-                if (res.headersSent) { stream?.emit({ error: error.message }); res.end(); }
+                if (res.headersSent) { stream?.emit({ error: error.message, ...(error.statusCode === 429 ? { limited: true } : {}) }); res.end(); }
                 else sendError(res, error);
             }
         } finally {

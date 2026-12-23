@@ -91,7 +91,10 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
             const found = versions.find(v => v.id === versionId)
                 || versions.find(v => v.bookId === bookId && (v.id === 'unified:' + bookId || v.id === 'atlas:' + bookId))
                 || { bookId, id: versionId };
-            void openVersion(found.earlier ? found : seriesOf(bookId) || found, articleTitle ? new URLSearchParams({ title: articleTitle }) : null);
+            const version = found.earlier ? found : seriesOf(bookId) || found;
+            // Without an entry to go to, a series opens at the volume and not at its most linked subject.
+            const title = articleTitle || (version.series && recordOf(bookId)?.title);
+            void openVersion(version, title ? new URLSearchParams({ title }) : null);
         }
     });
     const model = el('model');
@@ -440,6 +443,8 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
                 signal.throwIfAborted();
                 if (!event.wiki) throw new Error(t('wikiView.recordMissing'));
                 show(event.wiki, body, params);
+                const asked = params?.get('title');
+                if (asked && !entryOf(asked)) say(() => t('wikiView.entryLater', { title: asked }));
             }
         } catch (error) {
             if (!signal.aborted) {

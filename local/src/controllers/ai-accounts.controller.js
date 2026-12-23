@@ -4,6 +4,7 @@
 const { randomUUID } = require('node:crypto');
 const { httpError } = require('../utils/http-error');
 const { PROVIDERS } = require('../services/ai/registry.service');
+const slots = require('../services/ai/providers/account-slots.service');
 const { t } = require('../utils/locale');
 
 function createAiAccountsController({ coordinator, piDriver, sendError, loginTimeoutMs = 5 * 60_000 }) {
@@ -13,6 +14,32 @@ function createAiAccountsController({ coordinator, piDriver, sendError, loginTim
             res.json(accounts);
         } catch {
             sendError(res, httpError(500, 'Hesaplar kontrol edilemedi.'));
+        }
+    }
+
+    function requireIdle(uid, id, job) {
+        if (coordinator.isBusy(uid, id, job)) throw httpError(409, t('server.accountBusy', { name: PROVIDERS[id].name }));
+    }
+
+    /** Puts one of the reader's waiting accounts in the place of the one in use. */
+    async function change(req, res) {
+        const id = req.params.provider, uid = req.user.uid, number = Number(req.body?.account);
+        let lock;
+        try {
+            if (!Object.hasOwn(PROVIDERS, id)) throw httpError(404, t('server.unknownProvider'));
+            lock = coordinator.acquireLock(uid, id, 'switch');
+            requireIdle(uid, id, lock.job);
+            const { piHome } = coordinator.pathsFor(uid);
+            if (!slots.list(piHome, id).others.some(other => other.number === number)) throw httpError(404, t('server.noSuchAccount'));
+            await piDriver.disposeUserSessions?.(piHome).catch(() => {});
+            const linked = await piDriver.status(id, piHome).catch(() => null), before = await slots.park(piHome, id);
+            if (!linked) await slots.drop(piHome, id, before);
+            await slots.bring(piHome, id, number);
+            res.json(await coordinator.providerState(uid, id));
+        } catch (err) {
+            sendError(res, err.statusCode ? err : httpError(500, t('server.switchFailed')));
+        } finally {
+            lock?.release();
         }
     }
 
@@ -46,8 +73,15 @@ function createAiAccountsController({ coordinator, piDriver, sendError, loginTim
         const timer = setTimeout(() => controller.abort(httpError(504, t('server.loginTimeout'))), loginTimeoutMs);
         timer.unref?.();
 
-        let stream = null;
+        let stream = null, parked = null;
         try {
+            // Another account beside the one in use, which waits meanwhile and comes back if this login fails.
+            if (req.body?.add === true && await piDriver.status(id, piHome, { signal }).catch(() => null)) {
+                if (slots.list(piHome, id).others.length + 1 >= slots.MAX_ACCOUNTS) throw httpError(409, t('server.accountsFull', { count: slots.MAX_ACCOUNTS }));
+                requireIdle(uid, id, job);
+                await piDriver.disposeUserSessions?.(piHome).catch(() => {});
+                parked = await slots.park(piHome, id);
+            }
             if (id === 'gemini' && requestedMethod && piDriver.geminiModes) {
                 const modes = await piDriver.geminiModes(piHome, { signal }).catch(() => null);
                 if (requestedMethod === 'pro' && modes?.proLinked) {
@@ -76,10 +110,16 @@ function createAiAccountsController({ coordinator, piDriver, sendError, loginTim
                 }
             });
             signal.throwIfAborted();
+            if (slots.isDouble(piHome, id)) throw httpError(409, t('server.accountTwice'));
+            parked = null;
             job.input = null;
             stream.finish();
         } catch (err) {
             stream?.cleanup();
+            if (parked) {
+                await piDriver.disconnect(id, piHome, { mode: 'all' }).catch(() => {});
+                await slots.bring(piHome, id, parked).catch(error => console.warn('[accounts]', error.message));
+            }
             if (signal.aborted) {
                 if (!res.destroyed && !res.writableEnded) {
                     const reason = signal.reason;
@@ -134,11 +174,18 @@ function createAiAccountsController({ coordinator, piDriver, sendError, loginTim
         }
         const { job, signal, release } = lock;
         const { piHome } = coordinator.pathsFor(uid);
+        const other = Number(req.body?.account || req.query?.account);
         const mode = req.body?.mode || req.query?.mode || 'all';
         try {
+            if (other) {
+                if (slots.list(piHome, id).others.some(({ number }) => number === other)) await slots.drop(piHome, id, other);
+                return res.json({ done: true });
+            }
             await coordinator.abortJobs(uid, { providerId: id, except: job });
             await piDriver.disposeUserSessions?.(piHome).catch(() => {});
             await piDriver.disconnect(id, piHome, { signal, mode }).catch(() => {});
+            const [next] = slots.list(piHome, id).others;
+            if (next && !await piDriver.status(id, piHome, { signal }).catch(() => null)) await slots.bring(piHome, id, next.number);
             res.json({ done: true });
         } catch (err) {
             sendError(res, err.statusCode ? err : httpError(500, t('server.unlinkFailed')));
@@ -147,7 +194,7 @@ function createAiAccountsController({ coordinator, piDriver, sendError, loginTim
         }
     }
 
-    return { listAccounts, connect, confirm, disconnect };
+    return { listAccounts, connect, confirm, change, disconnect };
 }
 
 module.exports = { createAiAccountsController };

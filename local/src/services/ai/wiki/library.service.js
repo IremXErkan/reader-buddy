@@ -1294,6 +1294,7 @@ function createLibraryWiki({ db, books, pdfText, pdfPathFor, archivePathFor, tex
             state.status = signal.aborted ? 'paused' : 'failed';
             state.message = signal.aborted ? textKey('server.mapStopped') :
                 error.statusCode ? error.message : textKey('server.mapFailed');
+            state.limited = !signal.aborted && error.statusCode === 429;
             write();
         }).finally(() => running.delete(uid));
         return { state, task };

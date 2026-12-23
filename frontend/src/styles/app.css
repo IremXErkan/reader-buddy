@@ -252,6 +252,8 @@ body[data-page="admin"] {
 #personal-ai #ai-connections > div { display: grid; grid-template-columns: 8px 1fr auto; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 #ai-connections .ai-conn-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
 #ai-connections .ai-conn-actions button { flex: 1 1 130px; }
+#ai-connections .ai-conn-account { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--quiet); }
+#ai-connections .ai-conn-account span { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 #ai-connections .ai-conn-secondary { background: transparent; color: var(--quiet); font-size: 13px; }
 #ai-auth-info { margin-bottom: 10px; line-height: 1.45; }
 #ai-connections > div::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #6a857f; }
@@ -500,7 +502,9 @@ body[data-page="admin"] {
     transition: background-color 150ms var(--atlas-ease), border-color 150ms var(--atlas-ease), color 150ms var(--atlas-ease), transform 140ms var(--atlas-ease);
 }
 #wiki-view button:not(.wiki-point):active:not(:disabled) { transform: scale(0.97); }
-#wiki-view button:disabled { opacity: .45; cursor: default; }
+#wiki-view :is(button, select, input):disabled { opacity: .45; cursor: default; }
+#wiki-view select:disabled { appearance: none; border-style: dashed; }
+#wiki-view :is(select, input):disabled:hover { border-color: rgba(255, 255, 255, 0.1); }
 #wiki-view button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.095); }
 
 #wiki-shelf {
@@ -698,6 +702,7 @@ body[data-page="admin"] {
 #wiki-atlas #wiki-atlas-status:empty { display: none; }
 #wiki-atlas #wiki-atlas-empty { margin: 18px 0 8px; }
 #wiki-map, #wiki-atlas-snapshot-bar { scroll-margin-top: 12px; }
+#wiki-atlas #wiki-atlas-locked { color: var(--atlas-muted); margin: 10px 0 0; font-size: 13px; }
 #wiki-atlas #wiki-atlas-change { color: #fbbf24; margin: 10px 0 0; font-size: 13px; }
 #wiki-atlas h3, #wiki-article h4 { font-size: 18px; margin: 22px 0 10px; color: var(--atlas-ink); }
 #wiki-atlas label { max-width: 100%; }

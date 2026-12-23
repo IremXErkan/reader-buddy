@@ -662,9 +662,14 @@ async function runPrompt(id, piHome, { prompt, label, model, signal, emit, clien
 }
 
 /** One picture from the image tool of a linked ChatGPT account, as an image file in memory. */
-async function drawPicture(id, piHome, { prompt, model, size = '1536x1024', signal } = {}) {
+async function drawPicture(id, piHome, { prompt, model, size = '1536x1024', label, bookId, signal, prepareRuntime = prepareProviderRuntime } = {}) {
     if (id !== 'gpt') throw httpError(409, t('server.noPictures', { name: specFor(id).name }));
-    const { runtime, modelObj } = await prepareProviderRuntime({ id, piHome, model, signal });
+    const { agentPkg, runtime, modelObj, chosen } = await prepareRuntime({ id, piHome, model, signal });
+    const about = { label, bookId, provider: id, model: chosen.id, signal };
+    return (await sessions.record(agentPkg, piHome, about, turn => turn(prompt, () => paint({ id, runtime, modelObj, prompt, size, signal })))).picture;
+}
+
+async function paint({ id, runtime, modelObj, prompt, size, signal }) {
     let picture = null, refusal = null;
     const answer = await runtime.complete(modelObj, {
         messages: [{ role: 'user', content: [{ type: 'text', text: prompt }], timestamp: Date.now() }]
@@ -681,12 +686,19 @@ async function drawPicture(id, piHome, { prompt, model, size = '1536x1024', sign
     });
     await runtime.settleCredentialWrites().catch(() => {});
     signal?.throwIfAborted();
-    if (picture) return Buffer.from(picture, 'base64');
+    const words = (answer.content || []).map(part => part.text || '').join(' ').trim();
+    if (picture) return { picture: Buffer.from(picture, 'base64'), text: words || t('server.pictureMade'), usage: answer.usage };
     if (answer.stopReason === 'error') throw normalizeProviderError(id, new Error(answer.errorMessage || t('server.modelError')));
     // The service looks at the finished drawing as well, and another one of the same subject may well pass.
     if (refusal?.code === 'moderation_blocked') throw httpError(502, t('server.pictureRefused', { name: specFor(id).name }));
-    const reason = (answer.content || []).map(part => part.text || '').join(' ').replace(/\s+/gu, ' ').trim();
+    const reason = words.replace(/\s+/gu, ' ');
     throw httpError(502, t(reason ? 'server.pictureReason' : 'server.noPicture', { name: specFor(id).name, reason: reason.slice(0, 220) }));
+}
+
+/** Keeps a call among the others of the account that something else than Pi makes; see `record` in pi-sessions.service. */
+async function recordCall(piHome, about, work) {
+    const { agentPkg } = await loadPi();
+    return sessions.record(agentPkg, piHome, about, work);
 }
 
 /** Batch runner for multi-call jobs (library atlas, modular wikis):
@@ -1554,6 +1566,7 @@ module.exports = {
     disconnect,
     runPrompt,
     drawPicture,
+    recordCall,
     createPromptRunner,
     createPromptRunnerPool,
     runChatTurn,

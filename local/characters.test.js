@@ -82,7 +82,7 @@ function library(t, { portraits = {}, progress = {} } = {}) {
 }
 const reading = (chapterIndex, percent = 40) => ({ progress: percent, readerPosition: { chapterIndex, scrollRatio: 1 } });
 
-test('characters of a series are one person each, known up to the reading position', t => {
+test('the open volume and the ones before it give all their people, each one person', t => {
     const { save, characters } = library(t, { progress: { hp1: reading(9, 100), hp2: reading(4) } });
     save('hp1', [
         { title: 'Harry Potter', character: true, paragraphs: [paragraph('hp1', 2, 'Merdiven altında yaşar.'), paragraph('hp1', 3, 'Açık sözlüdür.', { personaTraits: ['blurted out'] })] },
@@ -96,17 +96,18 @@ test('characters of a series are one person each, known up to the reading positi
 
     const { characters: people, hasWiki } = characters.list('reader', 'hp2');
     assert.equal(hasWiki, true);
-    assert.deepEqual(people.map(person => person.name.toLowerCase()), ['harry potter']);
+    assert.deepEqual(people.map(person => person.name.toLowerCase()), ['harry potter', 'tom riddle'], 'also who comes later in the open book, but nobody of a later volume');
     characters.open('reader', people[0].id, 'hp2');
     const { profile } = characters.profile('reader', people[0].id, 'hp2');
     assert.ok(profile.includes('Merdiven') && profile.includes('Dobby') && profile.includes('blurted out'));
-    assert.ok(!profile.includes('Sırlar Odası'));
+    assert.ok(/Dobby[^]*NOT READ YET[^]*Sırlar Odası/.test(profile), profile);
+    assert.ok(!characters.profile('reader', people[0].id, 'hp2', { unlimited: true }).profile.includes('NOT READ YET'));
 
     assert.equal(characters.list('reader', 'hp2', { unlimited: true }).characters.find(person => person.name === 'Tom Riddle').gender, 'male');
     const all = characters.list('reader', 'hp2', { unlimited: true }).characters.map(person => person.name.toLowerCase()).sort();
     assert.deepEqual(all, ['harry potter', 'sirius black', 'tom riddle']);
     assert.throws(() => characters.open('reader', characters.list('reader', 'hp2', { unlimited: true }).characters
-        .find(person => person.name === 'Tom Riddle').id, 'hp2'), { statusCode: 404 }, 'an unmet character cannot be opened');
+        .find(person => person.name === 'Sirius Black').id, 'hp2'), { statusCode: 404 }, 'a character of a later volume cannot be opened');
 });
 
 test('a side book without a volume number says nothing in a numbered volume, and the reverse holds what was read', t => {
@@ -124,24 +125,25 @@ test('a side book without a volume number says nothing in a numbered volume, and
     };
     const [inFirst, young] = about('hp1');
     assert.deepEqual(inFirst, ['Harry Potter']);
-    assert.ok(young.includes('On bir') && !young.includes('babasıdır'));
+    assert.ok(young.includes('On bir') && /NOT READ YET[^]*Taşı bulur/.test(young) && !young.includes('babasıdır'));
     const [inPlay, grown] = about('play');
     assert.deepEqual(inPlay, ['Harry Potter', 'Scorpius Malfoy']);
-    assert.ok(grown.includes('babasıdır') && grown.includes('On bir') && !grown.includes('Taşı bulur'));
+    assert.ok(grown.includes('babasıdır') && grown.includes('On bir'));
 });
 
-test('a character speaks from the written pages, book by book and only as far as the reader is', t => {
-    const { save, characters, pageModel, shelf } = library(t, { progress: { hp1: reading(9, 100), hp2: reading(4) } });
+test('a character is who the open volume shows, with the volumes before it behind and none after', t => {
+    const { save, characters, pageModel } = library(t, { progress: { hp1: reading(9, 100), hp2: reading(4) } });
     const refs = bookId => [1, 3, 8].map(section => ({ quote: 'alıntı', pos: at(bookId, section) }));
     const page = (bookId, title, more) => pageModel.savePage('reader', bookId, title, {
         type: 'character', title, group: 'Kişiler', quote: null, lead: [], card: [], sections: [], links: [], picture: null, refs: refs(bookId), ...more
     });
     save('hp1', [{ title: 'Harry Potter', character: true, paragraphs: [paragraph('hp1', 2, 'Kısa notta kalan eski cümle.')] }]);
-    save('hp2', [{ title: 'HARRY POTTER', character: true, paragraphs: [paragraph('hp2', 1, 'Yalnız notlarda duran cümle.')] }]);
-    save('hp3', [{ title: 'Harry Potter', character: true, paragraphs: [paragraph('hp3', 1, 'Okunmamış kitap.')] }]);
+    save('hp2', [{ title: 'HARRY POTTER', character: true, paragraphs: [
+        paragraph('hp2', 1, 'Yalnız notlarda duran cümle.'), paragraph('hp2', 8, 'Kolu sarılı.', { visualTraits: ['bandaged arm'] })
+    ] }]);
+    save('hp3', [{ title: 'Harry Potter', character: true, paragraphs: [paragraph('hp3', 1, 'Sonraki kitap.')] }]);
     page('hp1', 'Harry Potter', {
         quote: { text: 'Ben sadece Harry’yim.', by: 'Harry Potter', refs: [0] },
-        lead: [{ text: 'Merdiven altında büyüyen bir çocuk.', refs: [0] }],
         links: [{ to: 'Ron Weasley', relation: 'arkadaşı', refs: [1] }],
         sections: [
             { title: 'Mizacı', about: 'personality', paragraphs: [{ text: 'Haksızlığa hemen karşı çıkar.', refs: [1] }] },
@@ -149,14 +151,6 @@ test('a character speaks from the written pages, book by book and only as far as
             { title: 'Taşın peşinde', about: 'story', paragraphs: [{ text: 'Aynanın önünde taşı bulur.', refs: [2] }] }
         ]
     });
-    const id = characters.list('reader', 'hp2').characters[0].id;
-    characters.open('reader', id, 'hp2');
-    const first = characters.profile('reader', id, 'hp2').profile;
-    const order = ['Merdiven altında', 'Haksızlığa hemen', '“Ben sadece Harry’yim.”', 'Dağınık siyah', 'Ron Weasley (arkadaşı)', 'taşı bulur', 'Yalnız notlarda duran'];
-    assert.deepEqual(order.map(text => first.indexOf(text)), order.map(text => first.indexOf(text)).toSorted((a, b) => a - b));
-    assert.ok(order.every(text => first.includes(text)), first);
-    assert.ok(!/Kısa notta kalan|Okunmamış kitap/.test(first), 'a page takes the place of the notes of its book, and no later volume speaks');
-
     page('hp2', 'HARRY POTTER', {
         lead: [{ text: 'Odayı kapatan ikinci sınıf öğrencisi.', refs: [2] }],
         links: [{ to: 'Tom Riddle', relation: 'düşmanı', refs: [2] }],
@@ -165,14 +159,14 @@ test('a character speaks from the written pages, book by book and only as far as
             { title: 'İkinci yıl', about: 'story', paragraphs: [{ text: 'Okula arabayla gelir.', refs: [1] }, { text: 'Basiliski öldürür.', refs: [2] }] }
         ]
     });
-    const second = characters.profile('reader', id, 'hp2').profile;
-    assert.ok(second.includes('Okula arabayla gelir') && second.includes('Haksızlığa hemen'), second);
-    assert.ok(!/Basilisk|Tom Riddle|Yalnız notlarda|yalnız davranmaz|Odayı kapatan/.test(second), second);
-
-    shelf[1].finishedAt = 1;
-    const third = characters.profile('reader', id, 'hp2').profile;
-    assert.ok(third.includes('Odayı kapatan') && third.includes('Basiliski') && third.includes('taşı bulur'), third);
-    assert.ok(!/Haksızlığa hemen|Merdiven altında/.test(third), 'the newest volume that was read to its end tells who they are now');
+    const id = characters.list('reader', 'hp2').characters[0].id;
+    characters.open('reader', id, 'hp2');
+    const { profile } = characters.profile('reader', id, 'hp2');
+    const order = ['WHO YOU ARE NOW', 'Artık yalnız davranmaz', 'Appearance:\n- Kolu sarılı', '“bandaged arm”', 'NOT READ YET):\n- Odayı kapatan', 'NOT READ YET):\nTom Riddle (düşmanı)',
+        'WHO YOU WERE EARLIER', 'Haksızlığa hemen', '“Ben sadece Harry’yim.”', 'Dağınık siyah', 'ties:\nRon Weasley (arkadaşı)',
+        'taşı bulur', 'Events:\n- Okula arabayla gelir', 'NOT READ YET):\n- Basiliski'].map(text => [text, profile.indexOf(text)]);
+    assert.ok(order.every(([, place], i) => place >= 0 && (!i || place > order[i - 1][1])), JSON.stringify(order) + '\n' + profile);
+    assert.ok(!/Kısa notta kalan|Yalnız notlarda|Sonraki kitap/.test(profile), 'a page takes the place of the notes it covers, and no later volume speaks');
 });
 
 test('a character whom a later volume calls by another name stays one person', t => {
@@ -191,10 +185,11 @@ test('a character whom a later volume calls by another name stays one person', t
     assert.ok(characters.profile('reader', people[0].id, 'hp2').profile.includes('Hagrid sayfası.'));
 });
 
-test('an unopened book names no character', t => {
+test('a book names its characters from the start', t => {
     const { save, characters } = library(t);
     save('hp1', [{ title: 'Harry Potter', character: true, paragraphs: [paragraph('hp1', 0, 'Bebektir.')] }]);
-    assert.deepEqual(characters.list('reader', 'hp1').characters, []);
+    assert.deepEqual(characters.list('reader', 'hp1').characters.map(({ name }) => name), ['Harry Potter']);
+    assert.deepEqual(characters.list('reader', 'play').characters, [], 'an unopened sibling without a number stays out');
 });
 
 test('a wiki from before character marks offers its character group', t => {
@@ -216,7 +211,7 @@ test('drawings and voices belong to one reader and go with the character', async
     save('hp1', [{ title: 'Harry Potter', character: true, paragraphs: [paragraph('hp1', 2, 'Gözlüklüdür.', { visualTraits: ['round glasses'] }), paragraph('hp1', 8, 'Sonra yaralanır.')] }]);
     const { id } = characters.list('reader', 'hp1').characters[0];
     await characters.draw('reader', { id, bookId: 'hp1', style: 'svg' });
-    assert.ok(look.evidence.includes('round glasses') && !look.evidence.some(line => line.includes('yaralanır')));
+    assert.ok(look.evidence.includes('round glasses') && look.evidence[0] === 'round glasses');
     characters.setVoice('reader', id, 'tr-TR-AhmetNeural');
     assert.deepEqual(characters.list('reader', 'hp1').characters[0], { id, name: 'Harry Potter', gender: 'male', voice: 'tr-TR-AhmetNeural', art: ['svg'] });
     assert.match(characters.art('reader', id, 'svg').talk, /^data:image\/svg\+xml;base64,/);

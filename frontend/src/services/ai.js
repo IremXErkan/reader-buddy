@@ -36,7 +36,7 @@ export function createAiService({ api }) {
             ...(payload !== undefined ? { body: JSON.stringify(payload) } : {})
         });
         if (!response.ok) throw await responseError(response, t('requests.action'));
-        if (['wiki', 'library', 'chats'].includes(provider) || ['disconnect', 'confirm'].includes(action)) {
+        if (['wiki', 'library', 'chats'].includes(provider) || ['disconnect', 'confirm', 'switch'].includes(action)) {
             yield await response.json();
             return;
         }

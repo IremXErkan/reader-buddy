@@ -2,7 +2,7 @@ import { live, localeTag, onLocaleChange, outputLanguage, t } from '../frontend/
 import { fillModels, fillProviders } from './reader-chat.js';
 import { mountWikiMap } from './wiki-map.js';
 import { groupLibrarySeries, isStructuralHeading } from './wiki-sources.js';
-import { plainWikiText } from './wiki-links.js';
+import { entryForNote, plainWikiText } from './wiki-links.js';
 import { pageName, percent, volumeMark } from './wiki-page.js';
 import { normalizeBookCutoff, seriesProgress, filterLibraryMapForSpoilers } from './wiki-filter.js';
 import { timeLeftText } from './wiki-work.js';
@@ -1204,6 +1204,7 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
         provider.disabled = model.disabled = pending || switchingModel || !loaded || !linked;
         if (atlasLanguage) atlasLanguage.disabled = busy;
         if (atlasContextMode) atlasContextMode.disabled = busy;
+        el('atlas-locked').hidden = currentState?.status !== 'running';
         provider.closest('label').hidden = !linked;
         el('atlas-connect').hidden = linked || !loaded;
         start.hidden = !linked && loaded;
@@ -1957,8 +1958,10 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
             return item;
         }
 
-        function preferredWikiForDoc(doc, targetTitle = null) {
+        /** The wiki of a book, at the entry a note of the map belongs to; `articleTitle` is null when there is none. */
+        function preferredWikiForDoc(doc, note = null) {
             if (!doc) return null;
+            const targetTitle = note && doc.wikiGroups?.length ? entryForNote(doc.wikiGroups, note)?.title || null : note?.wikiArticle || note?.title || null;
             const dedicated = allWikiEntries.find(w => (w.bookIds || [w.bookId]).includes(doc.id));
             if (dedicated?.wikiId) return { bookId: dedicated.wikiOwnerBookId || doc.id, versionId: dedicated.wikiId, articleTitle: targetTitle };
             return { bookId: doc.id, versionId: doc.wikiId || (doc.wikiGroups?.length ? 'unified:' : 'atlas:') + doc.id, articleTitle: targetTitle };
@@ -2022,7 +2025,7 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
                 const peerDoc = peerBookIdx != null ? documents[peerBookIdx] : null;
                 const wikiTarget = peer.wikiEntry?.wikiId
                     ? { bookId: peer.wikiEntry.wikiOwnerBookId || peer.wikiEntry.bookId, versionId: peer.wikiEntry.wikiId, articleTitle: peer.wikiEntry.title }
-                    : preferredWikiForDoc(peerDoc, peer.note?.wikiArticle || peer.title);
+                    : preferredWikiForDoc(peerDoc, peer.note || { title: peer.title });
                 flowEl.append(renderFlowStep({
                     bookTitle: (peerDoc?.title ? `${peerDoc.title} · ` : '') + peer.title,
                     placeLabel: peer.note?.source ? source(peer.note.source) : (peer.wikiEntry?.page ? pageName(peer.wikiEntry.page) : ''),
@@ -2063,7 +2066,7 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
                     const targetEntry = targetNodeId != null ? entries[targetNodeId] : entries[ref.book];
                     const wikiTarget = ref.wikiId
                         ? { bookId: refDoc.id, versionId: ref.wikiId, articleTitle: ref.wikiTitle }
-                        : preferredWikiForDoc(refDoc, refNote?.wikiArticle || refNote?.title || ref.wikiTitle);
+                        : preferredWikiForDoc(refDoc, refNote || { title: ref.wikiTitle });
                     flow.append(renderFlowStep({
                         bookTitle: refDoc.title + (refNote?.title || ref.wikiTitle ? ` · ${refNote?.title || ref.wikiTitle}` : ''),
                         placeLabel: refNote?.source ? source(refNote.source) : (ref.page ? pageName(ref.page) : ''),
@@ -2114,7 +2117,7 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
                     const targetEntry = peerId != null ? entries[peerId] : entries[other.book];
                     const stepWiki = other.wikiId
                         ? { bookId: otherDoc?.id, versionId: other.wikiId, articleTitle: other.wikiTitle }
-                        : preferredWikiForDoc(otherDoc, otherNote?.wikiArticle || otherNote?.title || other.wikiTitle);
+                        : preferredWikiForDoc(otherDoc, otherNote || { title: other.wikiTitle });
                     flow.append(renderFlowStep({
                         bookTitle: (otherDoc?.title || '') + (otherNote?.title || other.wikiTitle ? ` · ${otherNote?.title || other.wikiTitle}` : ''),
                         placeLabel: otherNote?.source ? source(otherNote.source) : (other.page ? pageName(other.page) : ''),
@@ -2158,9 +2161,9 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
 
                 // Part 3: One clean bridge to Book Wiki (+ optional book location link)
                 const actions = node('div', '', 'atlas-wiki-actions');
-                const targetWiki = preferredWikiForDoc(doc, note.wikiArticle || note.title);
+                const targetWiki = preferredWikiForDoc(doc, note);
                 if (targetWiki) {
-                    actions.append(button(t('atlas.openWikiPage') + ' →', () => onOpenWiki(targetWiki)));
+                    actions.append(button(t(targetWiki.articleTitle ? 'atlas.openWikiPage' : 'atlas.openBookWiki') + ' →', () => onOpenWiki(targetWiki)));
                 }
                 if (doc.pdf && note.source?.startsWith('P')) {
                     actions.append(citation(t('wikiPage.openInBook') + ' →', '/book/' + encodeURIComponent(doc.id) + '?page=' + note.source.slice(1) + '&from=wiki'));
@@ -2209,7 +2212,7 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
                     const targetEntry = peerId != null ? entries[peerId] : entries[other.book];
                     const stepWiki = other.wikiId
                         ? { bookId: otherDoc?.id, versionId: other.wikiId, articleTitle: other.wikiTitle }
-                        : preferredWikiForDoc(otherDoc, otherNote?.wikiArticle || otherNote?.title || other.wikiTitle);
+                        : preferredWikiForDoc(otherDoc, otherNote || { title: other.wikiTitle });
                     flow.append(renderFlowStep({
                         bookTitle: (otherDoc?.title || '') + (otherNote?.title || other.wikiTitle ? ` · ${otherNote?.title || other.wikiTitle}` : ''),
                         placeLabel: otherNote?.source ? source(otherNote.source) : (other.page ? pageName(other.page) : ''),
@@ -2451,6 +2454,27 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
             return data;
         }
     }
+    /** The quota ran out in the middle of a map: the reader decides whether another account of theirs goes on with it. */
+    function offerOthers({ provider: id }) {
+        const others = accounts.find(account => account.id === id)?.others || [];
+        status.append(...others.flatMap(other => {
+            const go = button(t('chatPanel.goOnWith', { n: other.number }), async () => {
+                const current = session;
+                status.textContent = t('chatPanel.switching');
+                try {
+                    for await (const state of send(id, 'switch', { account: other.number }, current.signal)) {
+                        if (session !== current) return;
+                        setAccounts(accounts.map(account => (account.id === id ? state : account)));
+                    }
+                    provider.value = id;
+                    if (model.value !== currentState?.model && [...model.options].some(o => o.value === currentState?.model)) model.value = currentState.model;
+                    await startMap(false);
+                } catch (error) { if (session === current) status.textContent = error.message; }
+            });
+            go.title = other.name || '';
+            return [' ', go];
+        }));
+    }
     function schedule() {
         clearTimeout(timer);
         timer = setTimeout(() => refresh(false), 5000);
@@ -2517,7 +2541,10 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
                 schedule();
             } else if (!graph && wikiEntries.length) {
                 say(() => state?.message || t('atlas.onlyEntries', { action: t('wiki.buildMap') }));
-            } else status.textContent = state?.message || '';
+            } else {
+                status.textContent = state?.message || '';
+                if (state?.status === 'failed' && state.limited) offerOthers(state);
+            }
         } catch (error) {
             if (current !== session) return;
             status.textContent = error.message;

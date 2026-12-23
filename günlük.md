@@ -885,3 +885,20 @@ Bu devir notu, kullanıcının 21 Aralık 2026 saat 22:44’te (İstanbul) `main
 **Bilinen sınır:** harita bitince wiki sayfaları kendiliğinden yazılmaya başlar ve kotadan harcar. Wikide üretilen resim “Model çağrıları” listesine düşmez.
 
 **Sıradaki adım:** canlıda “Sıfırdan yeniden kur”; değişmeyen roman okumaları kayıttan gelir, kurgu dışı kitaplar yeniden okunur.
+
+## 2026-12-23 06:52 (+03:00) · main · Karakterler bütün wikiyle gelir, sağlayıcı başına ikinci hesap, haritadan doğru wiki maddesi
+
+**Kullanıcı isteği:** karakterlerin wikideki görünüş ve kişilik tasvirleri sohbete gelmiyordu. Karşılıklı soruyla karar verildi: açık kitabın bütün karakterleri baştan listede olsun, wikinin tamamı verilsin, spoiler'ı yalnız sistem promptu engellesin; 5. kitapta 1'den 5'e bütün notlar gelsin ama kişilik açık kitabınki olsun. Ayrıca: kota bitince ikinci hesapla sürdürmek (kendiliğinden değil, sorarak), wiki resimlerinin ve resim aracıyla çizilen karakterlerin “Model çağrıları”nda görünmesi, haritadaki “Wiki sayfasını aç” düğmesinin doğru maddeyi açması, açılmayan menüler.
+
+**Neden:** kişinin wiki sayfası yazılmışsa kısa notları atılıyordu; sayfa da okuma konumundan sonrasına dayandığı için gizlenince karaktere bir şey kalmıyordu. Harita notunun adı çoğu zaman bir maddenin adı değildir. Menüler harita hazırlanırken bilerek kilitliydi, ama ekranda yazmıyordu.
+
+**Uygulanan (Local ve VPS ortak):**
+- Karakter: `character.service.js` (`volumesOf`, cilt cilt profil, 40 000 karakter), okunmamış olaylar `NOT READ YET` işaretiyle gider; kural `prompts.service.js` → `storyNow`. Kitap araçları yine okuma konumunda biter. Çizim açık kitabın görünüşüne göre yapılır.
+- İkinci hesap: yeni `account-slots.service.js`, `POST /api/ai/accounts/:provider/switch`, `connect { add }`, `DELETE ?account=n`; kota bitince sohbette ve haritada “n. hesapla devam et”.
+- Resim çağrıları kaydedilir (`pi-sessions.service.js` → `record`); kütüphaneden açılan sohbette karakter listesi yüklenir; `wiki-links.js` → `entryForNote`; kilitli menülerin nedeni ekranda.
+
+**Doğrulama:** sunucu testleri 390/390, `tests/reader-core` 83/83, okuyucu testleri `^local:` 41/41, `^vps:` 40/40. Canlı veriyle yalnız okuyarak: Harry Potter 1'de 6 yerine 19 karakter, 18'inin görünüşü, hepsinin kişiliği var. Hesap ekranı, kota sorusu ve harita düğmesi tarayıcıda taklit yanıtlarla görüldü.
+
+**Doğrulanmayan:** gerçek modelle karakter sohbeti (spoiler'ı ne kadar sakladığı) ve gerçek ikinci hesap bağlama. Sağlayıcıların birden çok hesaba izin verip vermediğine bakılmadı.
+
+**Sıradaki adım:** sohbetteki kaynak etiketinin koyu zeminde okunmayan lacivert rengi.

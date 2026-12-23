@@ -1139,6 +1139,7 @@ module.exports = {
     getCachedCatalog,
     getCachedRuntimeModels,
     invalidateModelCache,
+    invalidateStatusCache,
     discoverModels,
     isAvailable,
     acpHome,

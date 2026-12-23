@@ -84,6 +84,7 @@ function createAiCharactersController({ coordinator, piDriver, characters, chatB
                     id: state.id, bookId, style: state.style, unlimited, signal,
                     agyHome: path.join(piHome, 'antigravity'),
                     run: prompt => runner.run({ prompt, label: t('server.callDrawing'), bookId, signal, emit() {} }),
+                    record: work => piDriver.recordCall(piHome, { label: t('server.callDrawing'), bookId, provider, model, signal }, work),
                     report: status => { state.status = status; }
                 });
             });

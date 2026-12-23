@@ -9,6 +9,7 @@ const { sha256 } = require('../../utils/text');
 const { PROVIDERS, PROVIDER_IDS, userAiPaths } = require('./registry.service');
 const { t } = require('../../utils/locale');
 const sessions = require('./providers/pi-sessions.service');
+const slots = require('./providers/account-slots.service');
 
 function accessPolicy({ mode, origin, accountsDisabled }) {
     let allowed = null;
@@ -105,6 +106,7 @@ function createAiCoordinator({ dataDir, piDriver, books = null, ownedBook = null
             saved: piLinked,
             engine: piLinked ? 'pi' : null,
             piLinked,
+            ...slots.list(piHome, id),
             ...(geminiInfo ? {
                 piProAvailable: !!geminiInfo.proAvailable,
                 piProLinked: !!geminiInfo.proLinked,
@@ -206,6 +208,9 @@ function createAiCoordinator({ dataDir, piDriver, books = null, ownedBook = null
         ]);
     }
 
+    /** Whether anything but `except` runs on this account of the reader, beside the chat too. */
+    const isBusy = (uid, providerId, except = null) => [...active.values()].some(job => job.uid === uid && job.providerId === providerId && job !== except);
+
     /** Ends the account's running jobs (of one kind and provider, if given; `except` goes on). */
     async function abortJobs(uid, { providerId = null, kind = null, except = null } = {}) {
         const jobs = [...active.values()].filter(job => job.uid === uid && job !== except
@@ -238,6 +243,7 @@ function createAiCoordinator({ dataDir, piDriver, books = null, ownedBook = null
         providerState,
         listProviderStates,
         acquireLock,
+        isBusy,
         switchLock,
         getActiveJob,
         abortJobs,

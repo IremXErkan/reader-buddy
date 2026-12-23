@@ -209,9 +209,11 @@ function createAiWikiPagesController({ coordinator, piDriver, pages, remarks = n
         try {
             const drawn = await coordinator.withLibrarySlot(state.provider, signal, () => {
                 state.status = textKey('server.drawingPicture');
+                const about = { label: `${state.title} · ${t('server.callPicture')}`, bookId: state.bookId, model, signal };
                 return state.provider === 'gemini'
-                    ? portraits.picture({ prompt, agyHome: path.join(piHome, 'antigravity'), signal })
-                    : piDriver.drawPicture(state.provider, piHome, { prompt, model, size, signal });
+                    ? piDriver.recordCall(piHome, { ...about, provider: state.provider }, async turn =>
+                        portraits.picture({ prompt, agyHome: path.join(piHome, 'antigravity'), signal, turn }))
+                    : piDriver.drawPicture(state.provider, piHome, { ...about, prompt, size });
             });
             await pages.savePicture(uid, state.bookId, state.title, drawn);
             mine.delete(key);

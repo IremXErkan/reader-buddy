@@ -475,6 +475,7 @@ export function createCharacterUi({ service, speech, settings, onSelect, beforeS
         },
         selected: () => selected && person(),
         get spoilerMode() { return spoilerMode; },
+        get bookId() { return bookId; },
         setAccount(next) { account = next; render(); },
         setBusy(value) { busy = value; who.disabled = value; if (value) closeMenu(); },
         unlock: () => { if (selected && soundOn()) unlock(); },

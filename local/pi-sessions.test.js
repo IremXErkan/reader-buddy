@@ -6,10 +6,13 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
+const { pathToFileURL } = require('node:url');
 const express = require('express');
 const sessions = require('./src/services/ai/providers/pi-sessions.service');
 const { userAiPaths } = require('./src/services/ai/registry.service');
 const { registerAiRoutes } = require('./src/routes/ai.routes');
+const pi = require('./src/services/ai/providers/pi-runtime.service');
+const { createPortraits } = require('./src/services/ai/characters/portrait.service');
 const { scriptedPi } = require('../tests/helpers/scripted-pi.cjs');
 
 async function harness(t, responses, options = {}) {
@@ -64,6 +67,48 @@ test('a call that fails or is stopped says so, and one without an end broke off'
     await fs.writeFile(copy, lines.slice(0, -1).join('\n').replace(/"id":"[^"]+"/u, '"id":"cut"') + '\n{"type":"cust');
     assert.deepEqual((await sessions.list(piHome)).map(({ label, status, error }) => [label, status, !!error]).sort(),
         [['One', 'failed', true], ['Three', 'cut', false], ['Three', 'done', false], ['Two', 'stopped', false]]);
+});
+
+test('a drawing is kept like any other call, whichever way it is made, and can be asked on', async t => {
+    const { runner, piHome, files, opened } = await harness(t, ['Because the book says so.']);
+    const agyHome = path.join(piHome, 'antigravity'), session = path.join(agyHome, '.gemini', 'antigravity-cli', 'brain', 's1');
+    let update, refuses = false;
+    const portraits = createPortraits({ createClient: () => ({
+        setPermissionHandler() {}, onSessionUpdate: handler => { update = handler; },
+        start: async () => {}, newSession: async () => ({ sessionId: 's1' }), closeSession: async () => {}, stop: async () => {},
+        async prompt() {
+            await fs.mkdir(session, { recursive: true });
+            await fs.writeFile(path.join(session, 'a.png'), 'png');
+            const text = refuses ? 'I cannot.' : `A tall woman.\n![a](${pathToFileURL(path.join(session, 'a.png'))})`;
+            update({ update: { sessionUpdate: 'agent_message_chunk', content: { text } } });
+        }
+    }) });
+    const draw = () => pi.recordCall(piHome, { label: 'Edda · Picture', provider: 'gemini', model: 'small', bookId: 'book_a' },
+        turn => portraits.picture({ prompt: 'Draw Edda', agyHome, turn }));
+    assert.equal(String(await draw()), 'png');
+    const [file] = await files(), { name, said, marks } = opened(file);
+    assert.equal(name, 'Edda · Picture');
+    assert.equal(said[0][0], 'user');
+    assert.match(said[0][1], /Draw Edda$/);
+    assert.deepEqual(said[1], ['assistant', 'A tall woman.'], 'without the path of a file that is gone');
+    assert.deepEqual(marks.map(({ bookId, status }) => bookId || status), ['book_a', 'done']);
+
+    refuses = true;
+    await assert.rejects(draw(), { statusCode: 502 });
+    const { agentPkg } = await pi.loadPi();
+    const runtime = {
+        settleCredentialWrites: async () => {},
+        async complete(_model, _context, { onProviderStreamEvent }) {
+            onProviderStreamEvent({ type: 'response.output_item.done', item: { type: 'image_generation_call', result: Buffer.from('webp').toString('base64') } });
+            return { content: [], stopReason: 'stop', usage: { input: 40, output: 7 } };
+        }
+    };
+    const drawn = await pi.drawPicture('gpt', piHome, { prompt: 'Draw Tom', label: 'Tom · Picture', bookId: 'book_b', prepareRuntime: async () => ({ agentPkg, runtime, modelObj: {}, chosen: { id: 'small' } }) });
+    assert.equal(String(drawn), 'webp');
+    const calls = await sessions.list(piHome), tom = calls.find(({ label }) => label.startsWith('Tom'));
+    assert.deepEqual(calls.map(({ label, status }) => [label.split(' ')[0], status]).sort(), [['Edda', 'done'], ['Edda', 'failed'], ['Tom', 'done']]);
+    assert.deepEqual([tom.provider, tom.bookId, tom.usage.input, tom.usage.output], ['gpt', 'book_b', 40, 7]);
+    assert.equal(await runner.run({ prompt: 'Why?', session: tom.id }), 'Because the book says so.');
 });
 
 test('the turns of one continuous session share a file', async t => {

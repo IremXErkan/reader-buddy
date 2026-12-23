@@ -121,6 +121,32 @@ async function begin(agentPkg, piHome, { label, session, recall = null, ...about
     };
 }
 
+/** A call that no session of Pi makes, such as a drawing. `work(turn)` makes it: `turn(prompt, ask)` writes one exchange
+ *  down and gives back what `ask()` gives, of which `text` is what the model said and `usage` what it took. */
+async function record(agentPkg, piHome, { signal, ...about }, work) {
+    const call = await begin(agentPkg, piHome, { ...about, tools: false });
+    const say = (role, text, rest = {}) => {
+        const message = { role, content: [{ type: 'text', text }], timestamp: Date.now(), ...rest };
+        call.manager.appendMessage(message);
+        for (const type of ['message_start', 'message_end']) call.observe({ type, message });
+    };
+    let failure = null;
+    try {
+        return await work(async (prompt, ask) => {
+            say('user', prompt);
+            const answer = await ask();
+            const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, ...answer.usage };
+            say('assistant', answer.text, { api: about.provider, provider: about.provider, model: about.model, usage, stopReason: 'stop' });
+            return answer;
+        });
+    } catch (error) {
+        failure = error;
+        throw error;
+    } finally {
+        call.end({ error: failure, stopped: !!(failure && signal?.aborted) });
+    }
+}
+
 const shown = ({ turns, since, ...facts }) => (facts.status === 'running' ? { ...facts, ms: Date.now() - since } : facts);
 
 /** The calls of an account that spoke last, the running ones first. */
@@ -132,7 +158,7 @@ async function list(piHome) {
         const facts = !mine.has(idOf(file)) && await glance(file).catch(() => null);
         if (facts) kept.push(facts);
     }
-    return [...live, ...kept.sort((a, b) => b.at - a.at)].slice(0, LISTED);
+    return [...live, ...kept.sort((a, b) => b.at - a.at || (a.id < b.id ? 1 : -1))].slice(0, LISTED);
 }
 
 /** The call in a session, with everything said in it. */
@@ -186,4 +212,4 @@ async function sweep(piHome, now = Date.now()) {
     }
 }
 
-module.exports = { MARK, folder, begin, list, open, follow, forgetBook, sweep };
+module.exports = { MARK, folder, begin, record, list, open, follow, forgetBook, sweep };

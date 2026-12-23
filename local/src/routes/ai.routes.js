@@ -85,6 +85,7 @@ function registerAiRoutes(app, {
     router.get('/accounts', limits.checks.middleware, accountsCtrl.listAccounts);
     router.post('/accounts/:provider/connect', limits.connect.middleware, accountsCtrl.connect);
     router.post('/accounts/:provider/confirm', limits.confirms.middleware, accountsCtrl.confirm);
+    router.post('/accounts/:provider/switch', limits.connect.middleware, accountsCtrl.change);
     router.delete('/accounts/:provider', limits.connect.middleware, accountsCtrl.disconnect);
 
     // ---- RESTful AI Chats ----
@@ -162,6 +163,7 @@ function registerAiRoutes(app, {
     // ---- Transitional Provider-Action Aliases (POST /api/ai/:provider/:action) ----
     router.post('/:provider/connect', limits.connect.middleware, accountsCtrl.connect);
     router.post('/:provider/confirm', limits.confirms.middleware, accountsCtrl.confirm);
+    router.post('/:provider/switch', limits.connect.middleware, accountsCtrl.change);
     router.post('/:provider/disconnect', limits.connect.middleware, accountsCtrl.disconnect);
     router.post('/:provider/ask', limits.inference.middleware, chatsCtrl.ask);
     router.post('/:provider/wiki', limits.inference.middleware, wikiCtrl.generateWiki);

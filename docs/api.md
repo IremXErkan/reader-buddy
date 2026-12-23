@@ -180,9 +180,10 @@ Tarayıcı eklentisi de bu üç adresi kullanır; başka köken (CORS) yalnız b
 | İstek | Ne yapar | Gönderilen | Yanıt |
 |---|---|---|---|
 | `GET /api/ai/accounts` | Bağlı hesaplar ve modelleri | | Hesaplar |
-| `POST /api/ai/accounts/:provider/connect` | Hesap bağlamayı başlatır | `{ method? }` | NDJSON: giriş bağlantısı ve adımlar |
+| `POST /api/ai/accounts/:provider/connect` | Hesap bağlamayı başlatır | `{ method?, add? }`; `add: true` kullanılanın yanına bir hesap daha ekler | NDJSON: giriş bağlantısı ve adımlar |
 | `POST /api/ai/accounts/:provider/confirm` | Girişte verilen kodu iletir | `{ flow, code }` | `{ done }` |
-| `DELETE /api/ai/accounts/:provider` | Hesabın bağlantısını keser | | `{ done }` |
+| `POST /api/ai/accounts/:provider/switch` | Bekleyen bir hesabı kullanılanın yerine koyar; o sağlayıcıda iş sürerken 409 | `{ account }` | Sağlayıcının durumu |
+| `DELETE /api/ai/accounts/:provider` | Hesabın bağlantısını keser; `?account=n` bekleyen bir hesabı kaldırır | | `{ done }` |
 
 ## 10. Sohbet
 
@@ -307,6 +308,7 @@ Aynı işi yapan eski `POST` adresleri hâlâ çalışır. Yeni kodda sağdaki k
 | `POST /api/ai/library/search-mode` | `PUT /api/ai/library/search-mode` |
 | `POST /api/ai/:provider/connect` | `POST /api/ai/accounts/:provider/connect` |
 | `POST /api/ai/:provider/confirm` | `POST /api/ai/accounts/:provider/confirm` |
+| `POST /api/ai/:provider/switch` | `POST /api/ai/accounts/:provider/switch` |
 | `POST /api/ai/:provider/disconnect` | `DELETE /api/ai/accounts/:provider` |
 | `POST /api/ai/:provider/ask` | `POST /api/ai/chats/ask` |
 | `POST /api/ai/:provider/wiki` | `POST /api/ai/wikis` |

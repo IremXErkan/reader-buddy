@@ -60,6 +60,7 @@ export function WikiWorkspace() {
                                 </select>
                             </label>
                         </div>
+                        <p id="wiki-atlas-locked" hidden>{t('wiki.settingsLocked')}</p>
                         <p id="wiki-atlas-change" hidden>{t('wiki.modelChanged')}</p>
                         <details id="wiki-atlas-settings">
                             <summary>{t('wiki.sourcesAndKinds')}</summary>

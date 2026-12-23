@@ -47,6 +47,10 @@ const imageSteps = look => [
     ['blink', t('server.drawBlink'), 'Now EDIT the first (mouth closed) image again: keep everything pixel-aligned and identical, change only the eyes so both are closed. Then stop.']
 ];
 
+/** What the model said about its picture, without the link to a file that is gone by then. */
+const wordsOf = answer => answer.replace(/!?\[[^\]]*\]\(\s*<?file:[^)]*\)|<?file:\/\/\/[^\s)<>"']+>?/giu, '').trim() || t('server.pictureMade');
+const unrecorded = (prompt, ask) => ask();
+
 /** The picture an answer links to, if it lies in this session's own folder. */
 function linkedImage(answer, sessionDir) {
     const root = path.resolve(sessionDir);
@@ -76,8 +80,8 @@ function createPortraits({ createClient = options => new AcpClient(options) } = 
         };
     }
 
-    /** One conversation with the image tool; `draw(text)` asks once and gives the picture with the answer's words. `failed` is the message for an answer without one. */
-    async function withImageTool({ agyHome, signal, failed }, work) {
+    /** One conversation with the image tool; `draw(text)` asks once and gives the picture with the answer's words, each time through `turn`, which may write it down. `failed` is the message for an answer without one. */
+    async function withImageTool({ agyHome, signal, failed, turn = unrecorded }, work) {
         const cwd = await fsp.mkdtemp(path.join(os.tmpdir(), 'reader-portrait-'));
         const client = createClient({ agyHome, cwd });
         let sessionId = null, sessionDir = null;
@@ -94,16 +98,16 @@ function createPortraits({ createClient = options => new AcpClient(options) } = 
             await client.start(signal);
             sessionId = (await client.newSession({ cwd, mcpServers: [] }, signal)).sessionId;
             sessionDir = path.join(agyHome, '.gemini', 'antigravity-cli', 'brain', sessionId);
-            return await work(async text => {
+            return await work(text => turn(text, async () => {
                 answer = '';
                 const step = AbortSignal.any([AbortSignal.timeout(STEP_TIMEOUT_MS), ...(signal ? [signal] : [])]);
                 await client.prompt({ sessionId, prompt: [{ type: 'text', text }] }, step);
                 signal?.throwIfAborted();
                 const file = linkedImage(answer, sessionDir);
-                if (file) return { picture: await fsp.readFile(file), answer };
+                if (file) return { picture: await fsp.readFile(file), answer, text: wordsOf(answer) };
                 console.warn(`[portrait] yanıtta resim yok: ${answer.replace(/\s+/g, ' ').slice(0, 200)}`);
                 throw httpError(502, t(failed, { name: 'Gemini' }));
-            });
+            }));
         } finally {
             if (sessionId && client.isAlive !== false) await client.closeSession(sessionId).catch(() => {});
             await client.stop().catch(() => {});
@@ -112,7 +116,7 @@ function createPortraits({ createClient = options => new AcpClient(options) } = 
         }
     }
 
-    const image = ({ look, agyHome, signal, report = () => {} }) => withImageTool({ agyHome, signal, failed: 'server.noPortrait' }, async draw => {
+    const image = ({ look, agyHome, signal, turn, report = () => {} }) => withImageTool({ agyHome, signal, turn, failed: 'server.noPortrait' }, async draw => {
         const frames = {};
         let gender = null;
         for (const [name, status, text] of imageSteps(look)) {
@@ -125,7 +129,7 @@ function createPortraits({ createClient = options => new AcpClient(options) } = 
     });
 
     /** A single picture, as the image tool made it. */
-    const picture = ({ prompt, agyHome, signal }) => withImageTool({ agyHome, signal, failed: 'server.noPicture' }, async draw =>
+    const picture = ({ prompt, agyHome, signal, turn }) => withImageTool({ agyHome, signal, turn, failed: 'server.noPicture' }, async draw =>
         (await draw('Use your image generation tool once to create the picture described here, then stop.\n' + prompt)).picture);
 
     return { svg, image, picture };
