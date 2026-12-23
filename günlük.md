@@ -949,3 +949,15 @@ Bu devir notu, kullanıcının 21 Aralık 2026 saat 22:44’te (İstanbul) `main
 **Doğrulanmayan:** gerçek modelle tek madde yazımı, bağların yeni maliyeti, gerçek telefon.
 
 **Sıradaki adım:** canlıda bir maddeyi “Bu sayfayı yaz” ile yazdırmak (kullanıcı başlatır).
+
+## 2026-12-23 14:55 (+03:00) · main · Azure kurulumu ve CI/CD için İngilizce belge
+
+**Kullanıcı isteği:** sunucu belgesi Türkçe ve Oracle başlıklıydı; canlı Azure kurulumunu ve CI/CD akışını anlatan kısa bir İngilizce belge.
+
+**Uygulanan (yalnız belge):** `docs/deployment.md` (yeni): sunucu, ilk kurulum, `deploy.yml` adımları, yedek ve geri alma, yaşanan dağıtım sorunları. `README.md` Deployment bölümüne bağlantı.
+
+**Karar:** sunucu adresi, bölge, hesap ve anahtar yazılmadı; yalnız sır adları var. `vps/README.md` değişmedi.
+
+**Doğrulama:** adımlar `deploy.yml`, `install-release.sh`, `nginx.conf`, 2026-12-20 günlük kaydı ve `incident-log.md` ile karşılaştırıldı; belge bağlantıları kontrol edildi. Kod değişmediği için test çalıştırılmadı.
+
+**Sıradaki adım:** `vps/README.md` başlığındaki Oracle ifadesini güncellemek.

@@ -168,7 +168,7 @@ The first command covers account and ownership rules, the API, the job queue, se
 
 In the private development repository, a merge to `main` starts [deploy.yml](.github/workflows/deploy.yml). GitHub Actions sends the commit to the virtual machine over SSH, installs packages, builds the frontend and runs [install-release.sh](vps/install-release.sh). The server details are GitHub secrets.
 
-In this public copy the workflow can only be started by hand, and no secrets are set. Server setup is described in [vps/README.md](vps/README.md).
+In this public copy the workflow can only be started by hand, and no secrets are set. The Azure setup, releases and rollback are described in [docs/deployment.md](docs/deployment.md). Server settings are in [vps/README.md](vps/README.md).
 
 ## Team
 
