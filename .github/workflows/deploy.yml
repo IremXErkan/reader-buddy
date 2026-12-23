@@ -1,0 +1,63 @@
+name: Deploy Reader VPS
+
+# In the private development repository this workflow also runs on every push to main:
+#   push:
+#     branches: [main]
+# This public copy has no server credentials, so it can only be started by hand.
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy-vps:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy-vps
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Paketle ve VPS'ye gönder
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${VPS_HOST:?VPS_HOST ayarlanmalı}" "${VPS_USER:?VPS_USER ayarlanmalı}"
+          : "${VPS_SSH_KEY:?VPS_SSH_KEY ayarlanmalı}" "${VPS_KNOWN_HOSTS:?VPS_KNOWN_HOSTS ayarlanmalı}"
+
+          umask 077
+          ssh_files=$(mktemp -d)
+          trap 'rm -- "$ssh_files/key" "$ssh_files/known_hosts"; rmdir -- "$ssh_files"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$ssh_files/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_files/known_hosts"
+
+          remote=$(cat <<'REMOTE'
+          set -euo pipefail
+          release=$(mktemp -d)
+          trap 'rm -rf -- "$release"' EXIT
+          umask 022
+          tar -xzf - -C "$release"
+          export PATH="/opt/reader/node/bin:$PATH"
+          npm --prefix "$release/local" ci --omit=dev --no-audit --no-fund
+          npm --prefix "$release/frontend" ci --no-audit --no-fund
+          npm --prefix "$release/frontend" run build
+          rm -rf -- "$release/frontend/node_modules"
+          sudo -n bash "$release/vps/install-release.sh" "$release"
+          REMOTE
+          )
+
+          git archive --format=tar.gz "$GITHUB_SHA" | ssh -F /dev/null \
+            -p "$VPS_PORT" -i "$ssh_files/key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o ForwardAgent=no \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_files/known_hosts" \
+            -- "$VPS_USER@$VPS_HOST" "bash -c $(printf '%q' "$remote")"

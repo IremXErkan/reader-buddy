@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reader Sesli Okuma — Seçenekler</title>
+<style>
+    :root { color-scheme: light dark; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    body { max-width: 560px; margin: 32px auto; padding: 0 16px; }
+    h1 { font-size: 1.3rem; }
+    form { display: grid; gap: 8px; margin: 16px 0; }
+    label { display: grid; gap: 4px; }
+    input { padding: 8px; font: inherit; border: 1px solid #8888; border-radius: 6px; }
+    button { justify-self: start; padding: 8px 16px; font: inherit; border: 0; border-radius: 6px; cursor: pointer;
+        background: linear-gradient(135deg, #FF9800 0%, #FF5722 100%); color: #fff; }
+    button.plain { background: none; color: inherit; border: 1px solid #8888; }
+    #status { padding: 10px 12px; border-radius: 6px; background: #8881; }
+    p.note { opacity: 0.75; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<h1>Reader Sesli Okuma</h1>
+<p>Bir Reader sunucusu bağlarsanız eklenti, uygulamadaki gibi sunucunun <strong>TTS API</strong> seslerini de sunar
+    (Chrome'da da doğal sesler). Bağlamazsanız tarayıcının kendi sesleri kullanılır.</p>
+<p id="status" role="status"></p>
+<form id="server-form">
+    <label>Sunucu adresi <input id="address" type="text" inputmode="url" placeholder="http://localhost:3000" required></label>
+    <button type="submit">Bağlan</button>
+</form>
+<form id="sign-in" hidden>
+    <label>E-posta <input id="email" type="email" autocomplete="username" required></label>
+    <label>Şifre <input id="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Giriş yap</button>
+    <p class="note">Reader uygulamasındaki hesabınız. Şifre saklanmaz; eklenti yalnız Firebase'in verdiği oturumu tutar.</p>
+</form>
+<p>
+    <button type="button" class="plain" id="sign-out" hidden>Çıkış yap</button>
+    <button type="button" class="plain" id="forget" hidden>Sunucuyu kaldır</button>
+</p>
+<p class="note">Yeni ayar, açık sayfalarda sayfa yenilenince geçerli olur.</p>
+<script type="module" src="options.js"></script>
+</body>
+</html>

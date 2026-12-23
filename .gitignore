@@ -1,0 +1,101 @@
+# Dependencies
+/local/.tools/
+**/.reader-ai/
+node_modules/
+**/node_modules/**
+package-lock.json
+!local/package-lock.json
+!frontend/package-lock.json
+frontend/dist/
+
+# Python virtual environments and caches
+.venv/
+.venv*/
+venv/
+__pycache__/
+*.pyc
+
+# Project notes / todos
+todo.txt
+**/todo.txt
+
+# Environment & Sensitive Configs
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# SSH private keys
+*.key
+**/*.key
+
+# Firebase project credentials
+*service-account*.json
+*adminsdk*.json
+*.pem
+.firebaserc
+**/.firebaserc
+!**/.firebaserc.example
+**/firebase-config.js
+!**/firebase-config.example.js
+
+# Books / Uploads / Databases (local personal data)
+uploads/
+**/uploads/**
+**/vaults/
+library.json
+**/library.json
+!**/library.example.json
+# Accounts that used a Local/VPS server, their closed state and per-device settings
+accounts.json
+**/accounts.json
+**/accounts.json.tmp
+.claude/
+.graphifyignore
+# VPS persistent job queue and isolated runtime data
+**/compute-jobs.json
+**/compute-jobs.json.*
+**/text-layer-jobs.json
+**/text-layer-jobs.json.*
+**/layout-cache/
+**/data/
+**/.smoke-*/
+*.epub
+*.pdf
+!tests/fixtures/typography-outline.pdf
+!tests/fixtures/without-outline.pdf
+*.zip
+*.htmlz
+
+# Firebase cache / logs
+.firebase/
+*-debug.log
+*.log
+
+# Large images / screenshots
+*.png
+!reader-core/apple-touch-icon.png
+!docs/screenshots/*.png
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Tesseract language models downloaded by Kurulum (compute/reader-compute.ps1)
+compute/tessdata/
+
+# Graphify knowledge graph output
+graphify-out/
+
+# The browser extension's copy of the reader's speech modules (node extension/build.mjs); its icons are kept
+extension/core/
+extension/frontend/
+!extension/icons/*.png
+
+# Chrome unpacked extension metadata
+_metadata/
+**/_metadata/

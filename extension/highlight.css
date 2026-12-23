@@ -1,0 +1,8 @@
+/* The word read aloud (reader-tts.js `reader-tts-word`) as the reader marks it (reader-theme.css): a tint of the
+   text's own color and an underline, so it reads in any site's colors. A CSS highlight: the page's DOM is untouched. */
+::highlight(reader-tts-word) {
+    background-color: color-mix(in srgb, currentColor 14%, transparent);
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+}
+

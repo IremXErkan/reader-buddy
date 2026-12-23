@@ -1,0 +1,2 @@
+-r ../local/document-ocr-requirements.txt
+python-dotenv==1.2.2

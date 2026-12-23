@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+.venv*/
+venv/
+__pycache__/
+*.pyc
+
+# Project notes / todos
+todo.txt
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Local Database & Uploads
+uploads/
+reader.db
+reader.db-shm
+reader.db-wal
+library.json
+accounts.json
+accounts.json.tmp
+
+# Logs
+*.log

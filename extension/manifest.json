@@ -1,0 +1,34 @@
+{
+    "manifest_version": 3,
+    "name": "Reader Sesli Okuma",
+    "version": "1.0.0",
+    "description": "Sayfanın ana makalesini Reader'ın sesli okumasıyla okur: paragraf ve kelime vurgusu, hız ve ses seçimi.",
+    "minimum_chrome_version": "105",
+    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkWDq+HCEPVMa66BIZGSIXaMp2risjoInd+5MxyIEFTd4+y4Wua+6m8ySiTY7JwZSLvVMHdGkILvNoypJehiFsg2FGAoj3vG3tLWEbnGYxUmTeXW+WODXzUP6V+tKaQiV3viLHsWNkzkFrdXrYUK1ppPMM81qUejoTUZx58P1X3yZg9aWlxZPCTt6lDCVI4UEM8DaPUcCrOUnAoGoT2rZpptZ37jmA410jpArRv5Dib0+mxm0bBxq90cS4pc8KsredhQB5TUiT+IPVIbM8H1eIPx8Hye0ndOyhbBYHdBHedMm4hM+TzzJ70kUOuJm0II7WSDHQN5P0fRRPsovtunZLwIDAQAB",
+    "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+    "action": {
+        "default_title": "Sesli oku",
+        "default_icon": { "16": "icons/16.png", "32": "icons/32.png" }
+    },
+    "background": { "service_worker": "background.js", "type": "module" },
+    "permissions": ["activeTab", "scripting", "contextMenus", "storage", "offscreen", "declarativeNetRequest"],
+    "host_permissions": ["https://speech.platform.bing.com/*", "wss://speech.platform.bing.com/*"],
+    "optional_host_permissions": ["*://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+    "declarative_net_request": {
+        "rule_resources": [{
+            "id": "edge_speech_headers",
+            "enabled": true,
+            "path": "rules.json"
+        }]
+    },
+    "options_ui": { "page": "options.html", "open_in_tab": true },
+    "commands": {
+        "toggle-reading": {
+            "suggested_key": { "default": "Alt+P" },
+            "description": "Sesli okumayı başlat, duraklat, sürdür"
+        }
+    },
+    "web_accessible_resources": [
+        { "resources": ["player.js", "article.js", "pdf-page.js", "core/*", "frontend/src/i18n/*"], "matches": ["<all_urls>"] }
+    ]
+}
