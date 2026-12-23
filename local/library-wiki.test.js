@@ -2249,3 +2249,21 @@ test('synthesis auto-detects nonfiction courses into doc.autoCourse without clob
         { title: 'Genel kültür', isGeneral: true, items: ['Tarım Devrimi'] }
     ]);
 });
+
+test('map search puts what is named so before what only speaks of it', async () => {
+    const { searchEntries } = await import('../reader-core/wiki-map-boards.js');
+    const entry = (id, title, keywords, links = 0, kind = 'note') => ({ id, title, keywords, kind, ownerBookIds: new Set([0]), links: new Map(Array.from({ length: links }, (_, i) => [100 + i, 'in'])) });
+    const entries = [
+        { ...entry(0, 'Fluffy Tales', '', 9, 'book') },
+        entry(1, 'Nifflers', 'Fluffy Tales Hagrid shows fluffy black creatures.', 8),
+        entry(2, 'Past Fluffy and into the Snare', 'Fluffy Tales They pass the dog.', 1),
+        entry(3, 'Hagrid’s secret about Fluffy', 'Fluffy Tales Music.', 5),
+        entry(4, 'Fluffy the Three-Headed Dog', 'Fluffy Tales It guards the trapdoor.', 1),
+        entry(5, 'Imperius Curse', 'Fluffy Tales Control.', 1)
+    ];
+    const ids = query => searchEntries(entries, query).map(({ entry }) => entry.id);
+    assert.deepEqual(ids('fluffy'), [0, 4, 3, 2, 1], 'the name first; a book’s own name does not make its concepts results');
+    assert.deepEqual(ids('dog fluffy'), [4, 2], 'words in any order');
+    assert.deepEqual(ids('imperius'), [5], 'a capital I is an i, not a Turkish ı');
+    assert.equal(searchEntries(entries, 'fluffy').at(-1).named, false);
+});

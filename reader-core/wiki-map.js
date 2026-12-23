@@ -1,9 +1,11 @@
 import { live, t } from '../frontend/src/i18n/index.js';
 import { percent } from './wiki-page.js';
-import { bookTies, focusBoard, pairBoard, tiesBetween, tiesByBook } from './wiki-map-boards.js';
+import { bookTies, focusBoard, holdsWords, pairBoard, resultBoard, searchEntries, tiesBetween, tiesByBook } from './wiki-map-boards.js';
 
-/** More nodes than these no search shows at once: their names would cover each other. */
-const MOST_FOUND = 24;
+/** More nodes than these are not drawn at once: their names would cover each other. */
+const MOST_DRAWN = 24;
+/** So many results a search lists. */
+const MOST_LISTED = 60;
 
 const el = id => document.getElementById('wiki-' + id);
 
@@ -664,6 +666,7 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
     let activeAdjacency = new Map();
     let activeEntriesById = new Map();
     let baseSelectionText = '';
+    let lastTerm = '';
     let tiesOn = false;     // the lines stand for all ties of two books
 
     // Secondary toggle inside selection bar for revealing single-book local notes in focused book view.
@@ -1217,12 +1220,12 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
         if (el('map').hidden || !pan.clientWidth) return;
         hoveredId = null;
         syncLegendChips();
-        const term = query.value.trim().toLocaleLowerCase('tr');
+        const term = query.value.trim();
         const pool = atlas && !term && !category.value ? overview : entries;
         sway.clear();
         camSpringActive = false;
         ties = bookTies(entries, { shared: shared.checked });
-        let shown;
+        let shown, results = [];
         if (expanded) {
             shown = [expanded];
         } else {
@@ -1230,12 +1233,15 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
             const categoryBooks = atlas && category.value ? groups[categoryId]?.books : null;
             const editionBooks = categoryBooks?.length === 2 && entries[categoryBooks[0]]?.editions?.has(categoryBooks[1])
                 ? categoryBooks : null;
-            shown = pool.filter(entry =>
+            results = searchEntries(pool.filter(entry =>
                 (!focus.checked || entry === selected || (selected.links.has(entry.id) &&
                     (shared.checked || !isShared(selected.links.get(entry.id))))) &&
                 (!category.value || entry.category === categoryId ||
-                    (entry.kind === 'wiki' && editionBooks?.some(id => entry.ownerBookIds.has(id)))) &&
-                (entry.title + ' ' + (entry.keywords || '')).toLocaleLowerCase('tr').includes(term));
+                    (entry.kind === 'wiki' && editionBooks?.some(id => entry.ownerBookIds.has(id))))), term, entries);
+            shown = results.map(({ entry }) => entry);
+            if (!term) shown.sort((a, b) => a.id - b.id);
+            // The text of a book is the names of its concepts, which are results themselves.
+            results = results.filter(({ entry, named }) => named || entry.kind !== 'book');
             if (atlas && term && shown.length) {
                 const shownIds = new Set(shown.map(e => e.id));
                 const extraBooks = [];
@@ -1257,7 +1263,7 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
             reset.hidden = !expanded;
             open.hidden = !expanded || !!peer;
             localToggleBtn.hidden = true;
-            reset.textContent = peer ? '← ' + look.name(expanded) : t('wiki.overview');
+            reset.textContent = peer ? '← ' + look.name(expanded) : term ? '← ' + t('wikiMap.results') : t('wiki.overview');
             open.textContent = t(expanded?.kind === 'book' ? 'wikiMap.openBook'
                 : expanded?.kind === 'theme' ? 'wikiMap.openTheme'
                     : expanded?.kind === 'note' ? 'wikiMap.openConcept' : 'wiki.openEntry');
@@ -1270,7 +1276,7 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
         canvas.classList.remove('has-hover');
         canvas.classList.toggle('is-revealing', animate === true);
 
-        if (!shown.length) {
+        if (!shown.length || (atlas && term && !expanded && layoutMode !== 'metro' && !results.length)) {
             isPaired = false;
             isMetro = false;
             pan.classList.remove('is-comparing', 'is-metro');
@@ -1294,12 +1300,11 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
             : lone.length === 2 && tiesBetween(ties, ...lone).length ? lone : null;
         tiesOn = lone.length > 1 && !board;
         if (tiesOn) shown = lone;
-        const found = shown.length;
-        if (atlas && !isPaired && !useMetro && found > MOST_FOUND) {
-            const named = entry => entry.title.toLocaleLowerCase('tr').includes(term);
-            shown = [...shown].sort((a, b) => named(b) - named(a) || (b.kind === 'book') - (a.kind === 'book') || b.links.size - a.links.size || a.id - b.id).slice(0, MOST_FOUND);
+        const found = shown.length, listed = atlas && !!term && !expanded && !useMetro;
+        if (atlas && !isPaired && !useMetro && !listed && found > MOST_DRAWN) {
+            shown = [...shown].sort((a, b) => (b.kind === 'book') - (a.kind === 'book') || b.links.size - a.links.size || a.id - b.id).slice(0, MOST_DRAWN);
         }
-        isMetro = useMetro || !!board;
+        isMetro = useMetro || !!board || listed;
         pan.classList.toggle('is-comparing', isPaired);
         canvas.classList.toggle('is-comparing', isPaired);
         pan.classList.toggle('is-metro', isMetro);
@@ -1316,6 +1321,10 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
 
         if (board) {
             renderBoard(...board);
+            return;
+        }
+        if (listed) {
+            renderResults(results, term);
             return;
         }
         if (isMetro) {
@@ -1615,13 +1624,12 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
         const filteredLanes = [];
         const activeBookIds = new Set();
         for (const lane of storyArcs.lanes) {
-            const laneMatchesTerm = !term || lane.title.toLocaleLowerCase('tr').includes(term) ||
-                (lane.summary || '').toLocaleLowerCase('tr').includes(term);
+            const laneMatchesTerm = !term || holdsWords(lane.title + ' ' + (lane.summary || ''), term);
             const stops = lane.stops.filter(s => {
                 if (!shownIds.has(s.entry.id) && !shownIds.has(s.bookEntry?.id)) return false;
                 if (catId != null && s.bookEntry?.category !== catId && s.entry.category !== catId) return false;
                 if (!term || laneMatchesTerm) return true;
-                return (s.entry.title + ' ' + (s.entry.keywords || '') + ' ' + (s.why || '')).toLocaleLowerCase('tr').includes(term);
+                return holdsWords(s.entry.title + ' ' + (s.entry.keywords || '') + ' ' + (s.why || ''), term);
             });
             const distinctCols = new Set(stops.map(s => s.col)).size;
             if (distinctCols < 2 && (!term || !stops.length)) continue;
@@ -1630,6 +1638,9 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
             }
             filteredLanes.push({ ...lane, stops, activeBookCount: distinctCols });
         }
+
+        // Those named so come first.
+        if (term) filteredLanes.sort((a, b) => holdsWords(b.title, term) - holdsWords(a.title, term));
 
         // Columns: show every book in current view (or only matching category books when category filtered).
         const activeCols = storyArcs.columns.filter(c => {
@@ -1803,8 +1814,8 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
     }
     const stepBack = () => highlight(peer ? expanded : null);
 
-    /** The ties of a book or concept, or of two books, as rows. */
-    function renderBoard(entry, other) {
+    /** Room for a board of HTML, which scrolls and has nothing to zoom. */
+    function clearForBoard() {
         activePositions = new Map();
         activeEdges = [];
         activeButtons = new Map();
@@ -1816,6 +1827,22 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
         canvas.style.height = 'auto';
         el('fit').textContent = percent(100);
         el('in').disabled = el('out').disabled = true;
+    }
+
+    function renderResults(results, term) {
+        clearForBoard();
+        if (!expanded && term !== lastTerm) pan.scrollTop = 0;
+        lastTerm = term;
+        const listed = results.slice(0, MOST_LISTED);
+        canvas.append(resultBoard(listed, term, new Map(entries.filter(({ kind }) => kind === 'book').map(book => [book.id, book])), {
+            ...look, ties: entry => [...entry.links].filter(([id, type]) => type !== 'local' && !entry.ownerBookIds?.has(id) && entries[id]?.kind !== 'theme').length
+        }));
+        el('tally').textContent = [t('wikiMap.found', { count: results.length }), results.length > listed.length && t('wikiMap.firstOf', { count: listed.length })].filter(Boolean).join(' · ');
+    }
+
+    /** The ties of a book or concept, or of two books, as rows. */
+    function renderBoard(entry, other) {
+        clearForBoard();
         const name = el('map-name');
         if (other) {
             const rows = tiesBetween(ties, entry, other);

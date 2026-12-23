@@ -1801,6 +1801,34 @@ body[data-page="admin"] {
 .wiki-layout-switch[hidden] { display: none; }
 #wiki-view .wiki-hud-btn.is-full { display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 4px 10px; font-size: 11.5px; color: var(--atlas-ink); }
 
+/* ---- What a search found ---- */
+.wiki-found { max-width: 900px; margin-inline: auto; padding: 8px 16px; }
+.wiki-found h4 { margin: 14px 8px 4px; font-size: 12px; font-weight: 600; color: var(--atlas-muted); }
+.wiki-found ol { list-style: none; margin: 0; padding: 0; }
+.wiki-found li { border-bottom: 1px solid var(--atlas-hairline); }
+#wiki-view .wiki-found-row {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 3px 12px;
+    width: 100%;
+    padding: 10px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--atlas-ink);
+    text-align: left;
+    white-space: normal;
+    cursor: pointer;
+}
+#wiki-view .wiki-found-row:hover { background: rgba(138, 193, 179, 0.1); }
+.wiki-found-row .wiki-bond-orb { align-self: start; }
+.wiki-found-row strong { font-size: 14px; font-weight: 600; line-height: 1.35; }
+.wiki-found-about { font-size: 12px; color: var(--atlas-muted); }
+.wiki-found-text { grid-column: 2 / -1; font-size: 12.5px; font-weight: 400; line-height: 1.45; color: #a9bab6; }
+.wiki-found mark { color: inherit; background: rgba(251, 191, 36, 0.26); border-radius: 3px; }
+@media (max-width: 680px) { .wiki-found-about { grid-row: 2; grid-column: 2 / -1; } }
+
 /* ---- The network of books: the wider the line, the more ties ---- */
 #wiki-canvas.has-ties path { stroke-opacity: var(--strength, 0.3); }
 #wiki-canvas.has-ties.has-hover path { stroke-opacity: 0.06; }

@@ -848,13 +848,15 @@ Bu devir notu, kullanıcının 21 Aralık 2026 saat 22:44’te (İstanbul) `main
 
 **Sıradaki adım:** dağıtımdan sonra kütüphaneyi önce bilgisayarda açmak.
 
-## 2026-12-23 05:10 (+03:00) · main · Harita sadeleşti, tam ekran, sayfa yazımında kalan süre
+## 2026-12-23 04:46 (+03:00) · main · Harita sadeleşti, sıralı arama, tam ekran, sayfa yazımında kalan süre
 
 **Kullanıcı isteği:** biten haritadaki bağlar incelemek için fazla karmaşıktı; tasarım becerileriyle elden geçirilmesi, hesapların mümkünse tarayıcıda yapılması, tam ekran seçeneği. Ayrıca kalan süre wiki sayfaları yazılırken görünmüyordu.
 
 **Neden:** ağ, bütün kitapların kendi kavramlarını da birlikte çiziyordu (8 kitapta 714 düğüm, 1570 çizgi); oysa kitaplar arasında ~130 bağ var. Kalan süre yalnız okuma aşamasında hesaplanıyordu. Hesaplar zaten tarayıcıdaydı, sunucu yalnız kayıtlı haritayı gönderiyor.
 
 **Uygulanan (Local ve VPS ortak):** ağda yalnız kitaplar ve bağ sayıları; kitaba tıklayınca kartlar, iki kitap için gerekçeli tablo; şeritlerde her hat tek satır, tıklayınca açılır; tam ekran düğmesi (`wiki-map.js`, yeni `wiki-map-boards.js`, `app.css`, sözlükler). Sayfa yazımında da kalan süre (`time-left.js`, `wiki-pages.service.js`).
+
+**Haritada arama:** “fluffy” aranınca Fluffy the Three-Headed Dog öne çıkmıyordu; arama ad ile metni bir tutuyor, ağ da sıra göstermiyordu. Sonuçlar artık sıralı liste: önce adı uyanlar, sonra metninde geçenler. Büyük “I” harfi `ı` sayıldığı için “imperius” bulunmuyordu, o da düzeldi.
 
 **Doğrulama:** kullanıcının kendi haritasıyla masaüstü, tam ekran ve telefon genişliğinde bakıldı; ağın çizimi 332 ms yerine 11 ms. Harita, wiki, sözlük ve sunucu dosyası testleri 148/148. Kalan süre gerçek Gemini işiyle denenmedi; iPhone yalnız benzetimle denendi.
 
