@@ -349,6 +349,35 @@ test('the pages of a book are written once, and what is missing stays on record'
     assert.equal(saved.pages('reader', 'lamp').size, 3);
 });
 
+test('entries written one by one leave the others alone, and pay for the names once', async t => {
+    const { pages, wanted: [book], model: saved } = library(t), { run, calls } = model({ write: prompt => answer(prompt) });
+    const one = title => pages.open('reader', [{ ...book, titles: [title] }]);
+    const write = wanted => pages.write('reader', wanted, { run, concurrency: 1, stamp: 'test', signal: new AbortController().signal });
+    await write(one('Tobias'));
+    assert.deepEqual([[...saved.pages('reader', 'lamp').keys()], pages.status('reader')], [['tobias'], null]);
+    assert.deepEqual([one('tobias'), one('Kimse')], [[], []], 'nothing is left to write of it, and nobody writes about a stranger');
+    await write(one('Edda Marsh'));
+    assert.equal(calls.filter(prompt => prompt.startsWith('Below are the subjects')).length, 1);
+    assert.equal(saved.pages('reader', 'lamp').size, 2);
+    const both = pages.open('reader', [{ ...book, titles: ['Pirinç fener'] }, book]);
+    assert.deepEqual(both, [book], 'the whole wiki takes in what was asked for by itself');
+});
+
+test('an entry of a later volume does not ask for the names again when the volumes before got a page', async () => {
+    const cache = new Map(), asked = [];
+    const cached = async (key, compute) => { if (!cache.has(key)) cache.set(key, await compute()); return structuredClone(cache.get(key)); };
+    const before = group => [{ title: 'Kaptan', titles: ['Kaptan'], group, character: null, page: null }];
+    const write = (title, group, single) => written({
+        cached, single, earlier: before(group), skip: other => other !== title,
+        run: (prompt, meta) => { if (prompt.startsWith('Below are the subjects')) asked.push(title); return model().run(prompt, meta); }
+    });
+    await write('Tobias', '', true);
+    await write('Edda Marsh', 'Kişiler', true);
+    assert.deepEqual(asked, ['Tobias']);
+    await write('Pirinç fener', 'Kişiler', false);
+    assert.deepEqual(asked, ['Tobias', 'Pirinç fener'], 'the writing of everything asks with all there is by now');
+});
+
 test('while pages are written, the time left covers every page that is missing', async t => {
     const { pages, write } = library(t);
     const told = [], { run } = model();
@@ -417,6 +446,10 @@ test('the common wiki of a series holds what the reader has read, and only names
     assert.equal(all.groups[0].articles[0].paragraphs.length, 4);
     assert.deepEqual(series.earlier('reader', 'v3').map(({ title, titles: borne, character }) => [title, borne, character]),
         [['Edda', ['Edda', 'Edda Marsh'], 'female'], ['Tobias', ['Tobias'], 'female']]);
+    const partsOf = (title, options) => series.partsOf('reader', id, title, options).map(({ bookId, versionId, titles: own }) => [bookId, versionId, own]);
+    const first = [['v1', 'unified:v1', ['Edda']], ['v2', 'unified:v2', ['Edda Marsh']]];
+    assert.deepEqual([partsOf('Edda'), partsOf('Hain')], [first, []], 'one entry is written for the volumes that are open');
+    assert.deepEqual(partsOf('Edda', { all: true }), [...first, ['v3', 'unified:v3', ['Edda Marsh', 'Edda']]]);
     delete shelf[1].finishedAt;
     assert.deepEqual(titles(series.record('reader', id)), ['Edda'], 'without a mark it is the volume that was begun');
 });

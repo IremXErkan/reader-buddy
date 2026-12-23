@@ -216,8 +216,8 @@ Soru en çok 3000, seçili metin en çok 12.000 karakterdir. Hesap bağlı deği
 | `POST /api/ai/wikis` | Bir kitabın wikisini üretir | `{ provider, model, bookId, contextMode? }` | NDJSON: aşamalar, sonda wiki |
 | `GET /api/ai/wikis/:bookId/:versionId` | Bir wikiyi açar | | `{ wiki }` |
 | `DELETE /api/ai/wikis/:bookId/:versionId` | Bir wikiyi siler | | `{ versions }` |
-| `POST /api/ai/wikis/:bookId/pages` | Wikinin ayrıntılı sayfalarını yazdırır | `{ provider, model, versionId }` | `202` + iş durumu |
-| `GET /api/ai/wikis/work` | Yazma, çizim ve düzeltme işlerinin durumu | | `{ pages, pictures, remark }` |
+| `POST /api/ai/wikis/:bookId/pages` | Wikinin uzun sayfalarını yazdırır; `title` ile yalnız o maddeyi (`all`: seride okunmamış ciltler dahil), `about` ile yalnız kitabın kendi sayfasını | `{ provider, model, versionId, title?, all?, about? }` | `202` + iş durumu |
+| `GET /api/ai/wikis/work` | Yazma, çizim ve düzeltme işlerinin durumu | | `{ pages, asked, pictures, remark }` |
 | `DELETE /api/ai/wikis/work` | Yazmayı durdurur | | İş durumu |
 | `POST /api/ai/wikis/:bookId/remarks` | "Burası yanlış" gibi bir düzeltme isteği verir | `{ provider, model, versionId, title?, text }` | `202` + iş durumu |
 | `DELETE /api/ai/wikis/remark` | Düzeltme isteğini bırakır | | İş durumu |

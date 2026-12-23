@@ -123,7 +123,8 @@ function createWikiRemarks({ db, books, chatBooks, library, wikiPages, librarySh
 
     /** Sees to a remark. Never rejects: how it stands and what came of it is in `status`. `converse` lets a model work with
      *  tools of ours, `run` asks a session and `keptSession` finds the one that has read a stretch. `interrupt` is waited for
-     *  before the wiki changes, `finish` gets the volumes whose pages were all written before and now miss some. */
+     *  before the wiki changes, `finish` gets what is to be written again: the volumes whose pages were all
+     *  written before, and of any other the entries whose page the remark took away. */
     async function see(uid, { text, open, bookId, versionId, parts }, { limit, converse, run, keptSession, interrupt, finish, signal }) {
         const state = { running: true, bookId, versionId, text, asked: [], changed: [], answer: '' };
         const rewrite = new Map();
@@ -229,7 +230,8 @@ function createWikiRemarks({ db, books, chatBooks, library, wikiPages, librarySh
             library.amendWiki(uid, book, { key, edit, remark: { at: Date.now(), text } });
             return changes.map(change => {
                 const { entry: title, isNew, gone: lost } = change;
-                pageModel.removePage(uid, book, title);
+                const again = rewrite.get(book) || { bookId: book, versionId: wiki, titles: [] };
+                if (pageModel.removePage(uid, book, title) && again.titles) rewrite.set(book, { ...again, titles: [...again.titles, title] });
                 let known = state.changed.find(item => item.bookId === book && item.title === title);
                 if (known) known.gone = lost;
                 else state.changed.push(known = { bookId: book, title, ...(volume ? { volume } : {}), ...(isNew ? { isNew } : {}), ...(lost ? { gone: lost } : {}) });

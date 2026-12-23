@@ -1,6 +1,6 @@
 'use strict';
 // Draws a character once as three aligned stills (idle, talking, blinking):
-// SVG from any linked model, or pictures from the image tool of a linked Gemini Pro (Antigravity) account.
+// SVG from any linked model, or pictures from the image tool of a linked Gemini Pro (Antigravity) or ChatGPT account.
 
 const fsp = require('node:fs/promises');
 const os = require('node:os');
@@ -43,7 +43,7 @@ const imageSteps = look => [
         + 'Mouth closed, calm expression, eyes open. Match the evidence for age, build, skin, hair, clothing and identifying marks. '
         + 'In your answer also write one line "VOICE: female" or "VOICE: male" for the voice that suits the character. '
         + `${DATA_RULE}\n${lookData(look)}`],
-    ['talk', t('server.drawTalk'), 'Now use the image generation tool to EDIT the image you just made: keep everything pixel-aligned and identical, change only the mouth so it is open mid-speech. Then stop.'],
+    ['talk', t('server.drawTalk'), 'Now use the image generation tool to EDIT the first image: keep everything pixel-aligned and identical, change only the mouth so it is open mid-speech. Then stop.'],
     ['blink', t('server.drawBlink'), 'Now EDIT the first (mouth closed) image again: keep everything pixel-aligned and identical, change only the eyes so both are closed. Then stop.']
 ];
 
@@ -116,14 +116,17 @@ function createPortraits({ createClient = options => new AcpClient(options) } = 
         }
     }
 
-    const image = ({ look, agyHome, signal, turn, report = () => {} }) => withImageTool({ agyHome, signal, turn, failed: 'server.noPortrait' }, async draw => {
+    /** `tool(work)` brings another account's image tool; it remembers nothing, so the first picture goes along with
+     *  each change of it. Without one Antigravity draws, in one conversation. */
+    const image = ({ look, agyHome, signal, turn, tool = work => withImageTool({ agyHome, signal, turn, failed: 'server.noPortrait' }, work), report = () => {} }) => tool(async draw => {
         const frames = {};
-        let gender = null;
+        let gender = null, first = null;
         for (const [name, status, text] of imageSteps(look)) {
             report(status);
-            const { picture, answer } = await draw(text);
+            const { picture, answer, text: words } = await draw(text, { reference: first });
+            first ||= picture;
             frames[name] = await toFrame(picture);
-            gender ||= answer.match(/VOICE:\s*\**\s*(female|male)/i)?.[1]?.toLowerCase() || null;
+            gender ||= (answer || words || '').match(/VOICE:\s*\**\s*(female|male)/i)?.[1]?.toLowerCase() || null;
         }
         return { mime: 'image/webp', gender, frames };
     });

@@ -168,8 +168,8 @@ function createAiWikiController({ coordinator, piDriver, wiki, seriesWikis = nul
             if (!state.linked) throw httpError(409, t('server.linkNamed', { name: state.name }));
             // A reading writes the entries anew that a remark is just changing.
             if (!isClassify && pages?.correcting?.(uid)) throw httpError(409, t('server.remarkBusy'));
-            // The reading goes first; the pages go on after it with whatever is missing then.
-            if (!isClassify) await coordinator.abortJobs(uid, { kind: 'pages' });
+            // The reading goes first; pages that were being written go on after it. None are begun that nobody asked for.
+            if (!isClassify) await pages?.interrupt(uid);
             signal.throwIfAborted();
             const context = contextOptions(req.body?.contextMode);
             const concurrency = context.singleSession ? 1 : coordinator.libraryConcurrency(id);
@@ -229,13 +229,7 @@ function createAiWikiController({ coordinator, piDriver, wiki, seriesWikis = nul
             task.finally(() => {
                 if (activeLibraryJobs.get(uid) === jobHandle) activeLibraryJobs.delete(uid);
                 return cleanupRunner();
-            }).then(release, release).then(() => {
-                if (libState.status !== 'ready') return;
-                return pages?.start(uid, {
-                    provider: activeProvider, model: activeModel,
-                    wanted: libState.targets.map(({ id: bookId }) => ({ bookId, versionId: 'unified:' + bookId }))
-                });
-            }).catch(error => console.warn('[wiki-pages]', error.message));
+            }).then(release, release).then(() => (libState.status === 'ready' ? pages?.resume(uid) : pages?.forget(uid))).catch(error => console.warn('[wiki-pages]', error.message));
             return res.status(202).json({ state: libState });
         } catch (err) {
             await cleanupRunner();

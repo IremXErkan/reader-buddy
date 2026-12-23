@@ -50,23 +50,33 @@ function createWikiPages({ db, books, chatBooks, seriesWikis }) {
         return wiki?.modular && (wiki.books || []).length < 2 ? wiki : null;
     }
 
-    function unwritten(uid, bookId, wiki) {
+    /** What an item of `wanted` still misses: the whole wiki, or only the entries `titles` and with `about` the page of the
+     *  book itself. */
+    function unwritten(uid, { bookId, titles, about: itself }, wiki) {
+        const only = titles && new Set(titles.map(subjectKey));
         const written = model.pages(uid, bookId), language = normalizeLanguage(wiki.language);
         const done = title => {
+            if (only && !only.has(subjectKey(title))) return true;
             const page = written.get(subjectKey(title));
             return page?.version === PAGE_VERSION && page.language === language;
         };
         // In a series the book itself is an entry too.
-        const about = seriesWikis.volumesWith(uid, bookId).length > 0 && model.bookPage(uid, bookId)?.language !== language;
+        const about = (!only || !!itself) && seriesWikis.volumesWith(uid, bookId).length > 0 && model.bookPage(uid, bookId)?.language !== language;
         return { done, about, count: subjectsOf(wiki.groups).filter(({ title }) => !done(title)).length + about };
     }
 
-    /** The books among `wanted` ({ bookId, versionId }) that still miss pages, those of a series in the order of its
-     *  volumes: each page builds on the one the volume before it left. */
+    /** The books among `wanted` ({ bookId, versionId, titles, about }, see `unwritten`) that still miss pages, those of a
+     *  series in the order of its volumes: each page builds on the one the volume before it left. */
     function open(uid, wanted) {
-        const missing = wanted.filter(({ bookId, versionId }) => {
-            const wiki = visibleBook(books.get(bookId), uid) && wikiOf(uid, bookId, versionId);
-            return wiki && unwritten(uid, bookId, wiki).count > 0;
+        const byBook = new Map();
+        for (const item of wanted) {
+            const known = byBook.get(item.bookId);
+            const { titles, about, ...whole } = known || item;
+            byBook.set(item.bookId, !known ? item : !titles || !item.titles ? whole : { ...whole, titles: [...titles, ...item.titles], about: about || item.about });
+        }
+        const missing = [...byBook.values()].filter(item => {
+            const wiki = visibleBook(books.get(item.bookId), uid) && wikiOf(uid, item.bookId, item.versionId);
+            return wiki && unwritten(uid, item, wiki).count > 0;
         });
         const taken = new Set();
         return missing.flatMap(item => {
@@ -103,10 +113,10 @@ function createWikiPages({ db, books, chatBooks, seriesWikis }) {
         return placeSources(sections.map(({ page, text }, i) => ({ id: pdf ? 'P' + page : 'C' + (i + 1), text })), { bookId, pdf }).sources;
     }
 
-    async function writeBook(uid, { bookId, versionId }, { run, concurrency, stamp, signal, report, timeLeft }) {
-        const book = own(uid, bookId), wiki = wikiOf(uid, bookId, versionId);
+    async function writeBook(uid, item, { run, concurrency, stamp, signal, report, timeLeft }) {
+        const { bookId, versionId, titles } = item, book = own(uid, bookId), wiki = wikiOf(uid, bookId, versionId);
         if (!wiki) return 0;
-        const { done, about } = unwritten(uid, bookId, wiki);
+        const { done, about } = unwritten(uid, item, wiki);
         const written = wiki.remarks && model.pages(uid, bookId);
         const noted = about ? notesOf(uid, bookId, wiki) : [];
         async function timed(prompt, { pages = 0, ...meta }) {
@@ -118,7 +128,7 @@ function createWikiPages({ db, books, chatBooks, seriesWikis }) {
             } finally { ended(); }
         }
         const { missing } = await writePages({
-            title: book.title, groups: wiki.groups, sources: await sourcesOf(uid, bookId, signal), language: wiki.language, run: timed, concurrency, signal, report, skip: done,
+            title: book.title, groups: wiki.groups, sources: await sourcesOf(uid, bookId, signal), language: wiki.language, run: timed, concurrency, signal, report, skip: done, single: !!titles,
             settled: written && (title => written.get(subjectKey(title))?.group),
             earlier: seriesWikis.earlier(uid, bookId),
             own: noted.length ? {
@@ -152,9 +162,9 @@ function createWikiPages({ db, books, chatBooks, seriesWikis }) {
         const state = { running: true, books: wanted.length, book: 0, bookId: wanted[0]?.bookId || null, title: '', done: 0, total: 0 };
         const timeLeft = createTimeLeft();
         timeLeft.plan(wanted.map(({ bookId }) => bookId), 0);
-        for (const { bookId, versionId } of wanted) {
-            const wiki = wikiOf(uid, bookId, versionId);
-            timeLeft.size(bookId, wiki ? unwritten(uid, bookId, wiki).count : 0, true);
+        for (const item of wanted) {
+            const wiki = wikiOf(uid, item.bookId, item.versionId);
+            timeLeft.size(item.bookId, wiki ? unwritten(uid, item, wiki).count : 0, true);
         }
         jobs.set(uid, state);
         times.set(state, timeLeft);

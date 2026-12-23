@@ -46,7 +46,7 @@ export function createFinishedMarks(save) {
 }
 
 export function createWikiWork({ service, onChange }) {
-    const idle = { pages: null, pictures: [], remark: null };
+    const idle = { pages: null, asked: [], pictures: [], remark: null };
     let state = idle, open = false, timer = null, epoch = 0;
     const urls = new Map();
     const busy = () => !!(state.pages?.running || state.remark?.running) || state.pictures.some(({ error }) => !error);
@@ -72,6 +72,8 @@ export function createWikiWork({ service, onChange }) {
     return {
         refresh,
         pages: () => state.pages,
+        /** The entries whose pages were asked for one by one, the one being written first: [{ versionId, title }]. */
+        asked: () => state.asked || [],
         /** What the reader last said is missing or wrong, and what has come of it. */
         remark: () => state.remark,
         picture: (bookId, title) => state.pictures.find(item => item.bookId === bookId && item.title === title) || null,

@@ -254,6 +254,22 @@ test('pictures are taken only from the session’s own folder and cleaned up', a
     await fsp.stat(outside);
 });
 
+test('an image tool that remembers nothing gets the first picture along with each change of it', async () => {
+    const canvas = createCanvas(8, 8), asked = [];
+    const first = canvas.toBuffer('image/png');
+    const portraits = createPortraits({ createClient: () => assert.fail('Antigravity was started') });
+    const { frames, gender } = await portraits.image({
+        look: { name: 'Luna', book: 'HP', evidence: ['silver eyes'] },
+        tool: work => work(async (prompt, { reference }) => {
+            asked.push([/silver eyes/.test(prompt), reference]);
+            return { picture: asked.length === 1 ? first : canvas.toBuffer('image/png'), text: 'VOICE: female' };
+        })
+    });
+    assert.deepEqual([Object.keys(frames), gender], [['idle', 'talk', 'blink'], 'female']);
+    assert.deepEqual(asked.map(([look]) => look), [true, false, false]);
+    assert.ok(asked[0][1] === null && asked[1][1] === first && asked[2][1] === first);
+});
+
 test('a character chat keeps its character and passes the profile to the model', async t => {
     const { save, characters, books, db } = library(t, { progress: { hp1: reading(5) } });
     save('hp1', [{ title: 'Harry Potter', character: true, paragraphs: [paragraph('hp1', 2, 'Açık sözlüdür.', { personaTraits: ['blurted'] })] }]);

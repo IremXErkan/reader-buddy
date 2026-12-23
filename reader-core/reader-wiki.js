@@ -98,14 +98,14 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
         }
     });
     const model = el('model');
-    let linkedAccounts = [];
+    let linkedAccounts = [], chosenWriter = null;
     const modelLabel = data => linkedAccounts.flatMap(a => a.models || []).find(m => m.id === data.model)?.name || data.model || data.provider;
     let items = [], selection, session, operation, ready = false;
     let versions = [], archiveReady = false, booksReady = false, canRedo = false;
     // What stands on the screen: a wiki, the limit it is shown up to and the subjects open within that limit.
     let screen = null, conceptMap = null, fetched = { at: 0, step: 0 }, asking = 0;
     // The reader's way through it, kept while the limit moves and new pages arrive.
-    let subject = '', mapSubject = '', trail = [], onMap = false, drawn = '', artError = null;
+    let subject = '', mapSubject = '', trail = [], onMap = false, drawn = '', artError = null, writeError = null;
     const article = el('article'), jump = el('jump'), indexFilter = el('index-filter');
     const work = createWikiWork({ service: wikiPages, onChange: onWork });
     const remark = createWikiRemark({
@@ -145,7 +145,7 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
 
     function clearResult() {
         conceptMap?.dispose();
-        conceptMap = screen = artError = moved = null;
+        conceptMap = screen = artError = writeError = moved = null;
         asking++;
         subject = mapSubject = drawn = '';
         trail = [];
@@ -188,6 +188,7 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
         ready = true;
         update();
         showWriting();
+        if (screen && !onMap && entryOf(subject)) showSubject();
     }
 
     function stop() {
@@ -345,6 +346,8 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
         const series = seriesOf(selection.book.id);
         const rows = !series ? records(selection.book.id)
             : [series, ...series.memberBookIds.flatMap(id => records(id).filter(v => v !== series))];
+        // A series is one saved wiki like any other; the records its volumes gave to it wait behind a line of their own.
+        const parts = node('details'), partList = node('div', '', 'wiki-version-parts');
         for (const version of new Set(rows)) {
             const within = series && version !== series && !(version.memberBookIds?.length > 1);
             const name = within ? volumeName(recordOf(version.bookId)) : version === series ? `${series.seriesName} · ${t('wikiView.sharedBy', { count: series.memberBookIds.length })}` : place(version);
@@ -358,7 +361,7 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
                 (scope?.web ? ' · ' + t('wikiView.withEarlier') : '') + (scope ? '' : ' · ' + t('wikiView.maySpoil'))));
             open.append(label, ...(closed ? [] : [node('span', t('wikiView.open'))]));
             const row = node('div', '', 'wiki-version');
-            container.append(row);
+            (closed ? partList : container).append(row);
             row.append(open);
             if (version === series) continue;
             const remove = button(t('common.delete'), null, 'wiki-remove');
@@ -370,6 +373,10 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
                 no.focus();
             };
             row.append(remove);
+        }
+        if (partList.childElementCount) {
+            parts.append(node('summary', t('wikiView.volumeRecords', { count: partList.childElementCount })), partList);
+            container.append(parts);
         }
         el('saved').hidden = !container.childElementCount;
     }
@@ -609,7 +616,12 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
             busy: state && !state.error ? state.status : '',
             error: state?.error || (artError?.title === entry.title ? artError.text : ''),
             load: entry.picture ? () => work.url(drawn.bookId, drawn.title, entry.picture) : null,
-            draw: () => attempt(() => work.draw(bookId, { title, versionId, ...writerOf(wiki), view })),
+            painters: linkedAccounts.filter(({ id, linked, piProLinked }) => (id === 'gpt' ? linked : id === 'gemini' && piProLinked))
+                .map(({ id, name }) => ({ id, name })),
+            draw: by => attempt(() => {
+                const writer = writerOf(wiki);
+                return work.draw(bookId, { title, versionId, ...(by && by !== writer.provider ? { provider: by } : writer), view });
+            }),
             remove: () => {
                 if (window.confirm(t('wikiView.askDeletePicture'))) void attempt(async () => { await work.remove(drawn.bookId, drawn.title); await refetch(); });
             }
@@ -625,25 +637,68 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
         return { name, title: name + (to ? ' · ' + to : ''), to };
     }
 
+    /** What is asked of the server to write the long page of one entry, where it stands open: null while nothing is missing,
+     *  nobody can write or the writing of the whole wiki is on its way to it. */
+    function toWrite(entry) {
+        const { wiki, body: { bookId } } = screen, job = work.pages();
+        const missing = entry.book ? entry.unwritten : entry.unwritten ?? !entry.page;
+        if (!missing || !wiki.modular || (several(wiki) && !wiki.series) || !ready || !pageWriterOf(wiki).provider || work.remark()?.running) return null;
+        if (job?.running && holds(job.bookId) && !work.asked().length) return null;
+        return entry.book ? [entry.book.bookId, { versionId: entry.book.versionId, about: true }]
+            : [bookId, { versionId: wiki.id, title: entry.title, all: viewMode.value === 'nonfiction' }];
+    }
+
+    /** Whether this entry's page is asked for already: 'writing' or 'waiting' behind others. */
+    function asksFor(entry) {
+        const id = entry.book?.versionId || screen.wiki.id, title = entry.book ? '' : entry.title;
+        const at = work.asked().findIndex(item => item.versionId === id && item.title === title);
+        return at < 0 ? '' : at ? 'waiting' : 'writing';
+    }
+
+    /** Under the title of an entry without its long page: what stands there instead, and the button that has it written. */
+    function writeBar(entry) {
+        const state = asksFor(entry), call = !state && toWrite(entry);
+        if (!state && !call) return null;
+        const bar = node('div', '', 'wiki-write');
+        if (state) {
+            bar.append(node('span', t(state === 'writing' ? 'wikiView.writingThis' : 'wikiView.waitingThis')));
+            return bar;
+        }
+        const run = button(t(entry.page && !entry.book ? 'wikiView.writeOthers' : 'wikiView.writeThis'), async () => {
+            run.disabled = true;
+            writeError = null;
+            const [bookId, body] = call;
+            try { await work.write(bookId, { ...body, ...pageWriterOf(screen.wiki) }); }
+            catch (error) { writeError = { title: entry.title, text: error.message }; }
+            if (screen) showSubject();
+        });
+        const said = writeError?.title === entry.title ? writeError.text
+            : entry.book ? t('wikiView.writeCost') : entry.page ? t('wikiView.volumesMissing', { count: entry.unwritten }) : entry.unwritten > 1 ? t('wikiView.notesOnlyVolumes', { count: entry.unwritten }) : t('wikiView.notesOnly');
+        bar.append(run, node('span', said));
+        return bar;
+    }
+
     function showSubject() {
         const entry = entryOf(subject), home = homeOf(entry);
         for (const item of el('index-list').querySelectorAll('button')) item.setAttribute('aria-pressed', String(item.dataset.title === entry.title));
         jump.value = entry.title;
         history.replaceState(null, '', addressOf(entry.title));
         // The same page stays as it is while other pages arrive: what the reader unfolded stays open.
-        const now = JSON.stringify([entry.title, entry.page || entry.paragraphs, entry.picture, work.picture(home.bookId, home.title), artError, screen.articles.length, trail.at(-1)]);
+        const now = JSON.stringify([entry.title, entry.page || entry.paragraphs, entry.picture, work.picture(home.bookId, home.title), artError, writeError, !!toWrite(entry), asksFor(entry), screen.articles.length, trail.at(-1)]);
         if (now === drawn) return;
         drawn = now;
         const last = trail.findLast(title => entryOf(title));
         const back = last && button('', () => { trail = trail.slice(0, trail.lastIndexOf(last)); openSubject(last, true); }, 'wiki-back');
         back?.append(icon('arrow-left'), last);
         article.lang = languageCode(entry.page?.language);
-        article.replaceChildren(...(back ? [back] : []), ...(entry.page ? renderWikiPage(entry, {
+        const [head, ...rest] = entry.page ? renderWikiPage(entry, {
             bookId: home.bookId, chapters: chaptersAt, link: subjectLink, partOf: section => partOf(section, entry),
             art: entry.book ? { cover: items.find(({ book }) => book.id === entry.book.bookId)?.url || null } : artOf(entry),
             talk: entry.character ? `/book/${encodeURIComponent(home.bookId)}?${new URLSearchParams({ from: 'wiki', talk: entry.title })}` : null,
             showOnMap: () => { mapSubject = entry.title; setView(true); }
-        }) : notesOf(entry)));
+        }) : notesOf(entry);
+        const bar = writeBar(entry);
+        article.replaceChildren(...(back ? [back] : []), head, ...(bar ? [bar] : []), ...rest);
     }
 
     function openSubject(title, back = false) {
@@ -718,9 +773,9 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
     function bookEntry({ seriesName, language, books }, { page, ...book }, i) {
         const fact = (label, value) => (value ? [{ label, value: String(value), refs: [] }] : []);
         const beside = at => (books[at] ? `[[${volumeName(books[at])}]]` : '');
-        const told = !!page?.sections.length || !!page?.lead.length;
+        const told = !!page?.sections.length || !!page?.lead.length, unwritten = !!book.versionId && !book.locked && !page;
         return {
-            title: volumeName(book), aliases: [book.title], book, note: told ? '' : t(book.versionId || book.locked
+            title: volumeName(book), aliases: [book.title], book, unwritten, note: told ? '' : t(unwritten ? 'wikiView.bookNotWritten' : book.versionId || book.locked
                 ? 'wikiView.bookLater' : 'wikiView.bookUnwritten'),
             page: {
                 refs: [], lead: [], sections: [], ...page, language, quote: null, links: [], type: t('wikiView.bookOfSeries', { series: seriesName, n: volumeOf(book, i) }),
@@ -795,11 +850,13 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
         if (!screen) return;
         const now = work.pages(), writing = job => !!job?.running && holds(job.bookId);
         const written = writing(before.pages) && (!writing(now) || (stepOf(now) > fetched.step && Date.now() - fetched.at > REFETCH_EVERY));
+        // One by one, the next is begun as soon as an entry is written.
+        const answered = before.asked?.some(item => !work.asked().some(({ versionId, title }) => versionId === item.versionId && title === item.title));
         const pictured = before.pictures.some(({ bookId, title, error }) => holds(bookId) && !error && !work.picture(bookId, title));
         // What a session puts right is in the wiki at once.
         const was = before.remark, is = work.remark(), amended = holds((is || was)?.bookId)
             && ((is?.changed.length || 0) > (was?.changed.length || 0) || (was?.running && !is?.running));
-        if (written || pictured || amended) refetch().catch(() => { /* the next change asks again */ });
+        if (written || answered || pictured || amended) refetch().catch(() => { /* the next change asks again */ });
         else if (!onMap && entryOf(subject)) showSubject();
     }
 
@@ -808,6 +865,36 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
     function writerOf({ provider: id, model: by }) {
         const own = linkedAccounts.find(account => account.id === id && account.linked);
         return own?.models?.some(({ id: known }) => known === by) ? { provider: id, model: by } : { provider: provider.value, model: model.value };
+    }
+
+    /** The one picked beside the button for the pages that are missing, else `writerOf`: a wiki that stopped at the
+     *  limit of one account goes on with another. */
+    function pageWriterOf(wiki) {
+        const picked = chosenWriter && linkedAccounts.find(({ id, linked }) => linked && id === chosenWriter.provider);
+        return picked?.models?.some(({ id }) => id === chosenWriter.model) ? chosenWriter : writerOf(wiki);
+    }
+
+    function fillWriters(writer) {
+        const select = el('writing-model'), accounts = writer ? linkedAccounts.filter(({ linked, models }) => linked && models?.length) : [];
+        const valueOf = ({ provider: id, model: by }) => JSON.stringify([id, by]);
+        el('writing-by').hidden = !accounts.length;
+        // Rebuilt only for another list: progress is drawn while the menu may be open.
+        const list = JSON.stringify(accounts.map(({ id, name, models }) => [id, name, models.map(({ id: by, name: called }) => [by, called])]));
+        if (select.dataset.list !== list) {
+            select.dataset.list = list;
+            select.replaceChildren(...accounts.map(({ id, name, models }) => {
+                const group = document.createElement('optgroup');
+                group.label = name;
+                group.append(...models.map(({ id: by, name: called }) => new Option(called, valueOf({ provider: id, model: by }))));
+                return group;
+            }));
+        }
+        if (writer) select.value = valueOf(writer);
+        select.onchange = () => {
+            const [id, by] = JSON.parse(select.value);
+            chosenWriter = { provider: id, model: by };
+            showWriting();
+        };
     }
 
     /** What stands beside the tabs: how the writing of pages goes, or that some are missing. */
@@ -825,10 +912,10 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
         const none = !written;
         const text = (job && holds(job.bookId) && job.error) || (none
             ? t('wikiView.onlyNotes') : t('wikiView.pagesMissing', { count: missing }));
-        const writer = writerOf(wiki);
+        const writer = pageWriterOf(wiki);
         if (!writer.provider) return { text, label: t(provider.options.length ? 'wikiView.chooseAccount' : 'wiki.connectAccount'), act: provider.options.length ? edit : connect };
         return {
-            text: `${text} ${t('wikiView.writer', { model: modelLabel(writer) })}`, label: t(none ? 'wikiView.writePages' : 'wikiView.writeRest'),
+            text, writer, label: t(none ? 'wikiView.writePages' : 'wikiView.writeRest'),
             act: () => work.write(bookId, { versionId: wiki.id, ...writer })
         };
     }
@@ -838,6 +925,7 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
         const state = writingState(), run = el('writing-run'), note = el('writing-note');
         el('writing').hidden = !state;
         if (!state) return;
+        fillWriters(state.writer);
         note.textContent = state.text;
         el('writing-watch').hidden = !work.pages()?.running;
         run.hidden = !state.act;

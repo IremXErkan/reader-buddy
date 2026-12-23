@@ -1123,9 +1123,7 @@ function createLibraryWiki({ db, books, pdfText, pdfPathFor, archivePathFor, tex
         const synthRun = (prompt, meta = {}) => run(prompt, {
             ...meta,
             books: synthBooks,
-            loadBookSources: synthLoadBookSources,
-            // A handful of calls that see the whole library at once; what they miss, nothing finds later.
-            thinking: 'high'
+            loadBookSources: synthLoadBookSources
         });
         const synth = await synthesizeIncremental({
             prevGraph,

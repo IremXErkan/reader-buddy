@@ -129,6 +129,7 @@ async function makeIllustratedEpub(directory, title = 'Generated portrait pagina
     // Publisher keep-with-next chains + padded, inline portrait containers reproduce
     // Chromium's sparse-column bug without depending on a copyrighted book.
     zip.file('OEBPS/first.xhtml', `<html xmlns="http://www.w3.org/1999/xhtml"><head><style>
+a[href] {color:blue;text-decoration:underline}
         .portrait {width:100%;margin:.5em auto;padding:.5em 0 .7em;text-align:center;break-inside:avoid}
         .caption {margin:.5em 0 .2em;break-after:avoid;break-inside:avoid;font-size:.9em;font-weight:bold}
         .credit {margin:.5em 0;break-after:avoid;break-inside:avoid;font-size:.9em;font-style:italic}

@@ -118,7 +118,7 @@ test('VPS personal accounts require the configured HTTPS host, a signed Reader u
         assert.notEqual(stranger.data.error, owner.data.error, route);
     }
     assert.equal((await request('ai/wikis/book_a/pages', signed, page)).status, 409, 'No account linked');
-    assert.deepEqual((await request('ai/wikis/work', signed)).data, { pages: null, pictures: [], remark: null });
+    assert.deepEqual((await request('ai/wikis/work', signed)).data, { pages: null, asked: [], pictures: [], remark: null });
     assert.equal((await request('ai/wikis/remark', {}, undefined, 'DELETE')).status, 401);
     assert.equal((await request('ai/calls')).status, 401);
     const calls = await request('ai/calls', signed);

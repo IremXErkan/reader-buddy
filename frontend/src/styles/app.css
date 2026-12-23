@@ -608,6 +608,8 @@ body[data-page="admin"] {
 #wiki-versions button, #wiki-atlas-versions button { display: flex; align-items: center; justify-content: space-between; text-align: left; gap: 12px; padding: 13px 16px; line-height: 1.45; }
 #wiki-versions button > span:last-child, #wiki-atlas-versions button > span:last-child { color: var(--accent); white-space: nowrap; }
 .wiki-version { display: flex; align-items: stretch; gap: 4px; }
+#wiki-versions summary { width: fit-content; padding: 6px 2px; cursor: pointer; font-size: 14px; color: var(--quiet); }
+.wiki-version-parts { display: grid; gap: 8px; padding: 8px 0 0 16px; }
 .wiki-version > :first-child { flex: 1; min-width: 0; }
 .wiki-version > span { padding: 10px; align-self: center; }
 #wiki-view .wiki-remove, #wiki-view #wiki-atlas-delete { color: #fca5a5; font-size: 14px; }
@@ -890,9 +892,12 @@ body[data-page="admin"] {
 .wiki-views { display: flex; gap: 20px; margin-bottom: -1px; }
 .wiki-writing { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 5px 0; font-size: 13.5px; color: var(--quiet); font-variant-numeric: tabular-nums; }
 .wiki-writing[hidden] { display: none; }
+#wiki-view #wiki-writing-by:not([hidden]) { display: flex; align-items: center; margin: 0; font-size: 13px; }
+#wiki-view #wiki-writing-model { width: auto; max-width: 230px; margin-left: 4px; padding: 5px 9px; font-size: 13px; }
 .wiki-viewbar-side { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; }
-#wiki-view :is(#wiki-writing-run, #wiki-remark-send) { padding: 6px 12px; font-size: 13px; font-weight: 600; color: #eff6f1; background: #214c43; border-color: #3a6f63; }
-#wiki-view :is(#wiki-writing-run, #wiki-remark-send):hover:not(:disabled) { background: #285a50; }
+.wiki-write { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 18px; font-size: 13.5px; color: var(--quiet); }
+#wiki-view :is(#wiki-writing-run, #wiki-remark-send, .wiki-write button) { padding: 6px 12px; font-size: 13px; font-weight: 600; color: #eff6f1; background: #214c43; border-color: #3a6f63; }
+#wiki-view :is(#wiki-writing-run, #wiki-remark-send, .wiki-write button):hover:not(:disabled) { background: #285a50; }
 #wiki-view .wiki-watch { font-weight: 600; text-underline-offset: 4px; }
 
 /* What the reader has put right: the form, then how it goes and what has come of it. */
@@ -977,6 +982,8 @@ body[data-page="admin"] {
 #wiki-view .wiki-picture-actions button { padding: 4px 10px; font-size: 12.5px; color: var(--ink); }
 #wiki-view .wiki-draw { display: inline-flex; align-items: center; gap: 9px; padding: 9px 16px; font-weight: 600; color: #eff6f1; background: #214c43; border-color: #3a6f63; }
 #wiki-view .wiki-draw:hover { background: #285a50; }
+.wiki-painters { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+.wiki-painters p { flex-basis: 100%; }
 #wiki-view .wiki-talk { display: flex; align-items: center; justify-content: center; gap: 9px; margin: 2px 14px 14px; padding: 9px 12px; font-weight: 600; text-align: center; color: var(--ink); text-decoration: none; background: rgba(255, 255, 255, 0.06); border-radius: 9px; }
 #wiki-view .wiki-talk:hover { background: rgba(255, 255, 255, 0.11); }
 @media (prefers-reduced-motion: no-preference) {
@@ -1258,6 +1265,38 @@ body[data-page="admin"] {
     border: 1px solid var(--atlas-hairline);
 }
 .wiki-view-switch[hidden] { display: none; }
+.wiki-tie-card {
+    user-select: text;
+    position: absolute;
+    z-index: 20;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 14px 16px;
+    border: 1px solid rgba(138, 193, 179, 0.35);
+    border-radius: 14px;
+    background: #101917;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    text-align: left;
+}
+.wiki-tie-card[hidden] { display: none; }
+#wiki-view .wiki-tie-card:focus { outline: none; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+.wiki-tie-card .atlas-flow { margin-bottom: 10px; }
+.wiki-tie-card .atlas-flow-step { padding: 0; border: 0; background: none; gap: 1px; }
+.wiki-tie-card .atlas-flow-step::before { top: 5px; }
+.wiki-tie-card h4 { margin: 0 34px 8px 0; font-size: 15px; color: #eeeae0; }
+.wiki-tie-why { margin: 0 0 12px; font-size: 13.5px; line-height: 1.55; color: #cededa; }
+.wiki-tie-card summary { cursor: pointer; font-size: 13px; color: #a3d0c4; }
+#wiki-view .wiki-tie-close {
+    position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; padding: 0;
+    border: 0; border-radius: 8px; background: transparent; color: #cededa; font-size: 20px; line-height: 1;
+}
+#wiki-view .wiki-tie-close:hover { background: rgba(255, 255, 255, 0.08); }
+#wiki-view .wiki-tie-other {
+    display: block; width: 100%; padding: 8px 6px; border: 0; border-radius: 6px;
+    background: transparent; color: #eeeae0; font-size: 13px; text-align: left;
+}
+#wiki-view .wiki-tie-other:hover { background: rgba(138, 193, 179, 0.12); }
+.wiki-tie-other small { display: block; margin-top: 2px; font-size: 11.5px; color: #8fa49f; }
 #wiki-view .wiki-view-switch .wiki-layout-btn { padding: 6px 13px; font-size: 12px; }
 #wiki-pan.is-comparing {
     overflow: auto;

@@ -188,7 +188,7 @@ function createCharacters({ books, wikiModel, pageModel, model, portraits }) {
         return { id, name, profile: [...who, ...events].join('\n').slice(0, MAX_PROFILE_CHARS) };
     }
 
-    async function draw(uid, { id, bookId, style, run, record, agyHome, signal, report, unlimited = false }) {
+    async function draw(uid, { id, bookId, style, run, record, tool, agyHome, signal, report, unlimited = false }) {
         const { active, cutoffs, person } = find(uid, id, bookId, { unlimited });
         if (!person) throw httpError(404, t('server.noCharacter'));
         model.ensure(uid, person);
@@ -202,8 +202,8 @@ function createCharacters({ books, wikiModel, pageModel, model, portraits }) {
             book: active.title,
             evidence: [...new Set([...looks, ...(looks.length < 8 ? person.paragraphs.slice(0, 8 - looks.length).map(words) : [])])].slice(0, 40)
         };
-        const art = style === 'image'
-            ? await record(turn => portraits.image({ look, agyHome, signal, report, turn }))
+        const art = style === 'image' && tool ? await portraits.image({ look, tool, signal, report })
+            : style === 'image' ? await record(turn => portraits.image({ look, agyHome, signal, report, turn }))
             : await portraits.svg({ look, run });
         signal?.throwIfAborted();
         return model.saveArt(uid, id, style, art);

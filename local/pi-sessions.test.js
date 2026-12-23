@@ -96,9 +96,11 @@ test('a drawing is kept like any other call, whichever way it is made, and can b
     refuses = true;
     await assert.rejects(draw(), { statusCode: 502 });
     const { agentPkg } = await pi.loadPi();
+    const sent = [];
     const runtime = {
         settleCredentialWrites: async () => {},
-        async complete(_model, _context, { onProviderStreamEvent }) {
+        async complete(_model, { messages }, { onProviderStreamEvent }) {
+            sent.push(messages[0].content.map(({ type, data }) => data || type));
             onProviderStreamEvent({ type: 'response.output_item.done', item: { type: 'image_generation_call', result: Buffer.from('webp').toString('base64') } });
             return { content: [], stopReason: 'stop', usage: { input: 40, output: 7 } };
         }
@@ -108,6 +110,11 @@ test('a drawing is kept like any other call, whichever way it is made, and can b
     const calls = await sessions.list(piHome), tom = calls.find(({ label }) => label.startsWith('Tom'));
     assert.deepEqual(calls.map(({ label, status }) => [label.split(' ')[0], status]).sort(), [['Edda', 'done'], ['Edda', 'failed'], ['Tom', 'done']]);
     assert.deepEqual([tom.provider, tom.bookId, tom.usage.input, tom.usage.output], ['gpt', 'book_b', 40, 7]);
+    await pi.drawPictures('gpt', piHome, { label: 'Tom', prepareRuntime: async () => ({ agentPkg, runtime, modelObj: {}, chosen: { id: 'small' } }) }, async draw => {
+        const { picture } = await draw('Draw Tom');
+        await draw('Open the mouth', { reference: picture });
+    });
+    assert.deepEqual(sent.slice(1), [['text'], ['text', Buffer.from('webp').toString('base64')]]);
     assert.equal(await runner.run({ prompt: 'Why?', session: tom.id }), 'Because the book says so.');
 });
 

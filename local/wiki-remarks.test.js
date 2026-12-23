@@ -290,3 +290,34 @@ test('a remark needs a wiki of the library reading, keeps a new reading waiting 
     reading.resolve('{}');
     await task;
 });
+
+test('pages are written only when asked for: one entry after another, and none after a reading', async t => {
+    let hold = null, begun = Promise.withResolvers();
+    const wiki = await shelf(t, async (turns, ai, signal) => {
+        if (!hold || !JSON.stringify(turns).includes('passages')) return null;
+        begun.resolve();
+        await Promise.race([hold.promise, new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))]);
+        return null;
+    });
+    const written = () => [...wiki.pages().keys()].sort(), titles = Object.keys(wiki.entries());
+    const drop = () => titles.forEach(title => wiki.pageModel.removePage('anna', 'ferry', title));
+    const write = title => wiki.request('POST', 'wikis/ferry/pages', { versionId: 'unified:ferry', provider: 'gpt', ...(title && { title }) });
+    wiki.db.prepare("DELETE FROM library_notes WHERE uid = 'anna'").run();
+    drop();
+    hold = Promise.withResolvers();
+    await write('Mara');
+    await begun.promise;
+    await write('Pell');
+    assert.deepEqual((await write('Pell')).asked.map(({ title }) => title), ['Mara', 'Pell'], 'asked for twice it waits once');
+    hold.resolve();
+    hold = null;
+    while ((await wiki.request('GET', 'wikis/work')).asked.length) await new Promise(resolve => setTimeout(resolve, 15));
+    assert.deepEqual(written(), ['mara', 'pell']);
+
+    drop();
+    const { status, error } = await wiki.request('POST', 'library/jobs', { provider: 'gpt', scopes: [{ id: 'ferry', kind: 'fiction' }], fullRebuild: true });
+    assert.equal(status, 202, error);
+    while (wiki.library.busy('anna')) await new Promise(resolve => setTimeout(resolve, 15));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.deepEqual([written(), (await wiki.request('GET', 'wikis/work')).pages], [[], null]);
+});

@@ -21,7 +21,8 @@ function logUse(name, provider, runners) {
 }
 
 function createAiWikiPagesController({ coordinator, piDriver, pages, remarks = null, library = null, seriesWikis = null, portraits, sendError }) {
-    // uid -> the writing of pages that runs now, as `start` was asked for it, and the one a remark has interrupted
+    // uid -> the writing of pages that runs now, as `start` was asked for it, with those that wait for it in `next`; and the one
+    // that a remark or a reading has interrupted
     const writing = new Map(), paused = new Map();
     // uid -> Map of picture key -> { bookId, title, provider } while drawing, with `error` after a failure
     const drawings = new Map();
@@ -29,7 +30,12 @@ function createAiWikiPagesController({ coordinator, piDriver, pages, remarks = n
     const pictureKey = (bookId, title) => bookId + '\n' + title;
     const drawingsOf = uid => [...(drawings.get(uid)?.values() || [])];
     const inWords = ({ status, error, ...drawing }) => ({ ...drawing, ...(status ? { status: worded(status) } : {}), ...(error ? { error: worded(error) } : {}) });
-    const work = uid => ({ pages: pages.status(uid), pictures: drawingsOf(uid).map(inWords), remark: remarks?.status(uid) || null });
+    /** The entries asked for one by one that are being written or wait: [{ versionId, title }], without a title a book's own page. */
+    const askedOf = uid => {
+        const job = writing.get(uid);
+        return job ? [job, ...job.next].flatMap(({ asked }) => asked || []) : [];
+    };
+    const work = uid => ({ pages: pages.status(uid), asked: askedOf(uid), pictures: drawingsOf(uid).map(inWords), remark: remarks?.status(uid) || null });
 
     const progress = (req, res) => res.json(work(req.user.uid));
 
@@ -42,16 +48,21 @@ function createAiWikiPagesController({ coordinator, piDriver, pages, remarks = n
         return value;
     };
 
-    /** Writes what is missing in `wanted`, beside the account's chats. False when nothing is missing. */
-    async function start(uid, { provider: id, model, wanted }) {
-        const open = pages.open(uid, wanted);
+    /** Writes what is missing in `wanted`, beside the account's chats. False when nothing is missing. One job per account: a
+     *  single entry (`asked`) waits for the one that runs, a whole wiki takes its place and leaves the single ones for after. */
+    async function start(uid, { provider: id, model, wanted, asked = null, next = [] }) {
+        const open = pages.open(uid, wanted), now = writing.get(uid);
         if (!open.length) return false;
-        // One job per account: the newest request goes on with everything that is missing.
+        if (asked && now) {
+            if (!askedOf(uid).some(({ versionId, title }) => versionId === asked.versionId && title === asked.title)) now.next.push({ provider: id, model, wanted, asked, next: [] });
+            return true;
+        }
+        const left = now ? [...(now.asked ? [{ ...now, next: [] }] : []), ...now.next] : [];
         await coordinator.abortJobs(uid, { kind: 'pages' });
         const { signal, release } = coordinator.acquireLock(uid, id, 'pages');
         const concurrency = coordinator.libraryConcurrency(id);
         const runner = piDriver.createPromptRunnerPool(id, coordinator.pathsFor(uid).piHome, { model, concurrency });
-        const job = { provider: id, model, wanted };
+        const job = { provider: id, model, wanted, asked, next: [...next, ...left] };
         writing.set(uid, job);
         const task = pages.write(uid, open, {
             concurrency, signal, stamp: id + ':' + model,
@@ -62,7 +73,11 @@ function createAiWikiPagesController({ coordinator, piDriver, pages, remarks = n
             if (writing.get(uid) === job) writing.delete(uid);
             release();
         });
-        task.catch(error => console.warn('[wiki-pages]', error.message));
+        // What has stopped one, such as a used-up account, would stop those after it too.
+        task.then(async () => {
+            if (signal.aborted || pages.status(uid)?.error) return;
+            for (let [first, ...rest] = job.next; first; [first, ...rest] = rest) if (await start(uid, { ...first, next: rest })) return;
+        }).catch(error => console.warn('[wiki-pages]', error.message));
         return true;
     }
 
@@ -76,18 +91,28 @@ function createAiWikiPagesController({ coordinator, piDriver, pages, remarks = n
             const state = await coordinator.providerState(uid, id);
             if (!state.linked) throw httpError(409, t('server.linkFirst'));
             const versionId = text(body.versionId, 'server.badWikiRecord', 100);
-            const wanted = isSeriesId(versionId) ? seriesWikis.parts(uid, versionId) : [{ bookId, versionId }];
-            if (!await start(uid, { provider: id, model: modelOf(id, body.model, state), wanted })) pages.dismiss(uid);
+            const series = isSeriesId(versionId), title = body.title ? text(body.title, 'server.badEntry') : '', single = !!title || body.about === true;
+            const wanted = series ? (title ? seriesWikis.partsOf(uid, versionId, title, { all: body.all === true }) : seriesWikis.parts(uid, versionId))
+                : [{ bookId, versionId, ...(single ? { titles: title ? [title] : [], about: !title } : {}) }];
+            const asked = single ? { versionId, title } : null;
+            if (!await start(uid, { provider: id, model: modelOf(id, body.model, state), wanted, asked })) pages.dismiss(uid);
             res.status(202).json(work(uid));
         } catch (error) { sendError(res, error); }
     }
 
     async function stop(req, res) {
         try {
+            paused.delete(req.user.uid);
             await coordinator.abortJobs(req.user.uid, { kind: 'pages' });
             pages.dismiss(req.user.uid);
             res.json(work(req.user.uid));
         } catch (error) { sendError(res, error); }
+    }
+
+    /** Stops the writing of pages while the wiki they are written from changes; `goOnWriting` takes it up again. */
+    async function interrupt(uid) {
+        if (writing.has(uid)) paused.set(uid, writing.get(uid));
+        await coordinator.abortJobs(uid, { kind: 'pages' });
     }
 
     /** Has the model see to a remark, then writes the pages of the entries it has changed. */
@@ -105,17 +130,14 @@ function createAiWikiPagesController({ coordinator, piDriver, pages, remarks = n
             run: (prompt, meta) => coordinator.withLibrarySlot(id, signal, () => readers.run({ ...meta, prompt, signal })),
             keptSession: async (bookId, key) => (await sessions.list(piHome)).find(call => call.bookId === bookId && call.key === key && call.status === 'done'),
             // The pages are written from the entries, so the writing waits while those change.
-            async interrupt() {
-                if (writing.has(uid)) paused.set(uid, writing.get(uid));
-                await coordinator.abortJobs(uid, { kind: 'pages' });
-            },
+            interrupt: () => interrupt(uid),
             finish: rewrite => goOnWriting(uid, { provider: id, model, wanted: rewrite })
         });
         logUse('wiki-remark', id, runners);
         await Promise.all(runners.map(runner => runner.dispose().catch(() => {})));
     }
 
-    /** Takes up the writing of pages a remark has interrupted, together with what the remark leaves to write. */
+    /** Takes up the writing of pages that was interrupted, together with what a remark leaves to write. */
     async function goOnWriting(uid, job) {
         const before = paused.get(uid), wanted = [...(before?.wanted || []), ...(job?.wanted || [])];
         paused.delete(uid);
@@ -224,7 +246,7 @@ function createAiWikiPagesController({ coordinator, piDriver, pages, remarks = n
         }
     }
 
-    return { progress, write, stop, remark, dropRemark, picture, removePicture, draw, start, status: uid => pages.status(uid), correcting: uid => !!remarks?.status(uid)?.running };
+    return { progress, write, stop, remark, dropRemark, picture, removePicture, draw, interrupt, resume: uid => goOnWriting(uid), forget: uid => paused.delete(uid), status: uid => pages.status(uid), correcting: uid => !!remarks?.status(uid)?.running };
 }
 
 module.exports = { createAiWikiPagesController };

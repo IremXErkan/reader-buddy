@@ -902,3 +902,50 @@ Bu devir notu, kullanıcının 21 Aralık 2026 saat 22:44’te (İstanbul) `main
 **Doğrulanmayan:** gerçek modelle karakter sohbeti (spoiler'ı ne kadar sakladığı) ve gerçek ikinci hesap bağlama. Sağlayıcıların birden çok hesaba izin verip vermediğine bakılmadı.
 
 **Sıradaki adım:** sohbetteki kaynak etiketinin koyu zeminde okunmayan lacivert rengi.
+
+## 2026-12-23 07:02 (+03:00) · main · Eksik wiki sayfalarını başka hesap ve modelle yazma
+
+**Kullanıcı isteği:** Harry Potter serisinin sayfaları yazılırken Gemini kotası bitti (sunucuda 416 maddeden 234'ü yazılı, 5. kitap 70/93, 6. ve 7. kitap ile Cursed Child boş). Kalanlar GPT hesabıyla sürdürülebilsin.
+
+**Neden:** sayfaları her zaman kitabı okuyan model yazıyordu; hesabı bağlı kaldıkça ayarlardaki seçim etkisizdi. Sunucu başka modeli zaten kabul ediyordu, eksik olan ekrandaki seçimdi.
+
+**Uygulanan (Local ve VPS ortak):** “Sayfaları yaz / Kalan sayfaları yaz” düğmesinin yanında bağlı hesapların ve modellerin listesi (`reader-wiki.js` → `pageWriterOf`, `fillWriters`). Varsayılan yine kitabı okuyan modeldir, seçim sayfa yenilenince sıfırlanır. Yazılmış sayfalar korunur. Düzeltme isteği ve çizim eski kurala (`writerOf`) bağlıdır.
+
+**Ölçüm:** bir sayfa çağrısındaki yaklaşık 19 bin tokenın 13 bin kadarını `agy` kendisi ekler (istek uzunluğu ile sayılan token farkından); önbellek çağrıların beşte birinde devreye giriyor. Tek uzun oturum bunu azaltmaz. Azaltma fikirleri uygulanmadı: küçük maddeleri çağrı başına daha çok toplamak, sayfayı açılınca yazmak.
+
+**Doğrulama:** wiki ve sözlük testleri 62/62. Tarayıcıda gerçek haritanın kopyası ve temsili hesaplarla: GPT seçilince istek GPT ile gidiyor; 1400 ve 375 px.
+
+**Doğrulanmayan:** gerçek GPT hesabıyla sayfa yazımı.
+
+**Sıradaki adım:** canlıda kalan 182 sayfayı GPT ile yazdırmak (kullanıcı başlatır).
+
+## 2026-12-23 07:05 (+03:00) · main · Kitabın stili okuyucunun arayüzüne taşmaz
+
+**Kullanıcı isteği:** sohbet yanıtındaki kaynak etiketi koyu zeminde lacivertti, okunmuyordu.
+
+**Neden:** kitabın kendi stil kuralları bütün sayfaya uygulanıyordu; Harry Potter EPUB'undaki `a[href] { color: blue }` etiketin rengini eziyordu.
+
+**Uygulanan (Local ve VPS ortak):** `book-resources.js` → `insideChapters` kitabın kurallarını `@scope` ile yalnız bölümlerin içinde tutar. Etikete özel yama yok; kitabın stili arayüzün başka yerini de değiştiremez.
+
+**Doğrulama:** okuyucu testleri `^local:` 41/41, `^vps:` 40/40, `tests/reader-core` 83/83, sunucu testleri 390/390. 11 kitabın 22 bölümünde öğelerin yeri, yazı tipi ve rengi eskisiyle aynı (okurun kendi yazı tipi ve teması kaldırılarak ölçüldü). İlk deneme kitabın `body` yazı tipini düşürüyordu; testler yakaladı, düzeltildi.
+
+**Bilinen sınır:** `@scope` bilmeyen eski tarayıcıda (Chrome 118, Safari 17.4, Firefox 128 öncesi) eski davranış sürer.
+
+**Sıradaki adım:** canlıda karakter sohbetini gerçek modelle denemek (kullanıcı başlatır).
+
+## 2026-12-23 07:53 (+03:00) · main · Uzun wiki sayfaları yalnız istenince; düşünme düzeyi okurun seçtiği; harita yakınlaştırma ve bağ açıklaması
+
+**Kullanıcı isteği:** harita bitince uzun sayfalar kendiliğinden başlamasın, kısa wiki yeterli; isteyen maddeyi tek tek ya da hepsini yazdırsın. Bağları kuran çağrılarda düşünme düzeyi yalnız kullanıcının seçtiği olsun. Haritada düğüme girmeden yakınlaşılabilsin, bağın üstündeki söze basınca açıklaması gelsin, serinin kayıt listesi öteki kitaplar gibi sade olsun.
+
+**Neden:** canlı ölçümde (yalnız okuma, 427 çağrı) Harry Potter'ın uzun sayfaları yaklaşık 3,9 milyon girdi ve 704 bin çıktı token tuttu, okuması 2,4 milyon ve 291 bin. `4ae6400` ile gelen `thinking: 'high'` aynı 17 kitapta bağların çıktısını 70 binden 523 bin tokena çıkarmıştı.
+
+**Uygulanan (Local ve VPS ortak):**
+- Sayfalar: `ai-wiki.controller.js` artık iş başlatmaz, yalnız haritanın durdurduğu yazımı sürdürür. `POST /wikis/:bookId/pages` `title`, `all`, `about` alır; tek istekler sıraya girer (`asked`). Maddede “Bu sayfayı yaz”, başta “Hepsini yaz” / “Kalanların hepsini yaz”. Seride madde, okura açık her cilt için ayrı yazılır (`partsOf`). Tek madde yazımı ad çağrısını cilt başına bir kez yapar. Düzeltme isteği yalnız yazılmış sayfaları yeniler.
+- Düşünme düzeyi: `pi-runtime.service.js` içindeki yükseltme kodu (`targetFor`) ve testi kaldırıldı.
+- Harita: yakınlaştırırken düğüm açılmaz (tıklayınca ya da en yakın sınırda durunca açılır); bağın sözüne basınca açıklama kartı; serinin kayıtları tek satır, ciltlerinkiler altında kapalı.
+
+**Doğrulama:** sunucu testleri 392/392, `tests/reader-core` 83/83, okuyucu testleri `^local:` 41/41, `^vps:` 40/40. Yazma düğmeleri 17 kitaplı haritanın kopyasında taklit yanıtlarla, 1300 ve 390 px'te görüldü.
+
+**Doğrulanmayan:** gerçek modelle tek madde yazımı, bağların yeni maliyeti, gerçek telefon.
+
+**Sıradaki adım:** canlıda bir maddeyi “Bu sayfayı yaz” ile yazdırmak (kullanıcı başlatır).

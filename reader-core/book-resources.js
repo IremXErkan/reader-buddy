@@ -132,6 +132,25 @@ export function buildBookSection(targetDocument, body, { index = 0, id = '', loa
     return section;
 }
 
+/** The rules of a book hold inside its chapters only: as they stand they would style the reader around it too, the answers of
+ *  the chat for one. Fonts and animations belong to the document and stay outside. A scoped rule reaches the chapter itself,
+ *  which stands for the book's `body`, only as `:scope`. */
+function insideChapters(css) {
+    if (!globalThis.CSSScopeRule) return css;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    const free = [], bound = [];
+    const toScope = rules => {
+        for (const rule of rules) {
+            if (rule.selectorText) rule.selectorText = rule.selectorText.replace(/\.epub-chapter(?![\w-])/g, ':scope');
+            if (rule.cssRules) toScope(rule.cssRules);
+        }
+    };
+    toScope(sheet.cssRules);
+    for (const rule of sheet.cssRules) (rule instanceof CSSFontFaceRule || rule instanceof CSSKeyframesRule ? free : bound).push(rule.cssText);
+    return `${free.join('\n')}\n@scope (.epub-chapter) {\n${bound.join('\n')}\n}`;
+}
+
 // Chapters can load from the server while the layout index is still being built.
 export function createBookResources({ signal, source }) {
     let index = { texts: Object.create(null), images: Object.create(null) };
@@ -264,7 +283,7 @@ export function createBookResources({ signal, source }) {
         }
         signal.throwIfAborted();
         return buildBookSection(targetDocument, parsed.body, {
-            index: chapterIndex, id, loaded: true, css: css + '\n' + paginationCss
+            index: chapterIndex, id, loaded: true, css: insideChapters(css) + '\n' + paginationCss
         });
     }
     return {

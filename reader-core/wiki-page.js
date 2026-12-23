@@ -129,6 +129,22 @@ export function renderWikiPage(entry, { bookId, chapters, link, art, talk, showO
         return item;
     }
 
+    /** Draws at once where one account can; with more of them the reader says which, in `place`, for it spends that account. */
+    function askPainter(place) {
+        const { painters = [] } = art;
+        if (painters.length < 2) return art.draw(painters[0]?.id);
+        const before = [...place.childNodes], choice = node('div', '', 'wiki-painters');
+        const back = () => { place.replaceChildren(...before); place.querySelector('button')?.focus(); };
+        choice.setAttribute('role', 'group');
+        choice.setAttribute('aria-label', t('wikiPage.whoDraws'));
+        choice.append(node('p', t('wikiPage.whoDraws')),
+            ...painters.map(({ id, name }) => button(name, () => art.draw(id), 'wiki-draw')),
+            button(t('wikiPage.cancelDrawing'), back));
+        choice.onkeydown = event => { if (event.key === 'Escape') { event.stopPropagation(); back(); } };
+        place.replaceChildren(choice);
+        choice.querySelector('button').focus();
+    }
+
     function picture() {
         const figure = node('figure', '', 'wiki-picture');
         if ('cover' in art) {
@@ -148,7 +164,7 @@ export function renderWikiPage(entry, { bookId, chapters, link, art, talk, showO
             figure.append(image);
             art.load().then(url => { image.src = url; }, () => figure.replaceChildren(node('p', t('wikiPage.pictureFailed'))));
             const actions = node('div', '', 'wiki-picture-actions');
-            actions.append(button(t('wikiPage.redraw'), art.draw), button(t('wikiPage.removePicture'), art.remove));
+            actions.append(button(t('wikiPage.redraw'), () => askPainter(actions)), button(t('wikiPage.removePicture'), art.remove));
             const caption = node('figcaption', t('wikiPage.pictureCaption'));
             caption.append(actions);
             figure.append(caption);
@@ -159,7 +175,7 @@ export function renderWikiPage(entry, { bookId, chapters, link, art, talk, showO
                 problem.setAttribute('role', 'alert');
                 figure.append(problem);
             }
-            const add = button('', art.draw, 'wiki-draw');
+            const add = button('', () => askPainter(figure), 'wiki-draw');
             add.append(icon('palette'), t(art.error ? 'wikiPage.retry' : 'wikiPage.addPicture'));
             figure.append(add);
         }

@@ -516,8 +516,8 @@ function mentionMarker(subjects, namesOf) {
  *  was written before stands now: its heading and the entry it goes on from. After a remark of the reader `settled`
  *  names the headings under which the pages stay that the remark does not concern. In a series `earlier` holds the entries of
  *  the volumes before this one ({ title, titles, group, character, page }), on which the pages of this volume build, and `own` asks for a
- *  page of the book itself ({ notes, author, save }). */
-async function writePages({ title, groups, sources, language, run, cached, save, signal, concurrency = 1, report = () => {}, skip = () => false, amend = () => {}, settled = null, earlier = [], own = null }) {
+ *  page of the book itself ({ notes, author, save }). `single`: a few entries were asked for by themselves. */
+async function writePages({ title, groups, sources, language, run, cached, save, signal, concurrency = 1, report = () => {}, skip = () => false, single = false, amend = () => {}, settled = null, earlier = [], own = null }) {
     const lang = normalizeLanguage(language);
     const all = subjectsOf(groups);
     const subjects = all.filter(subject => !skip(subject.title));
@@ -534,19 +534,24 @@ async function writePages({ title, groups, sources, language, run, cached, save,
     });
 
     // Asked for all subjects at once, so that a job that goes on finds its answer again.
-    const namesPrompt = buildNamesPrompt({
+    const naming = {
         title, language: lang,
         subjects: all.map((subject, id) => ({
             id, title: subject.title, category: subject.category,
             quotes: [...new Set(subject.paragraphs.map(({ quote }) => clean(quote)))].slice(0, 2)
-        })),
-        earlier: earlier.length ? { titles: earlier.map(entry => entry.title), headings: [...new Set(earlier.map(({ group }) => group).filter(Boolean))] } : null
+        }))
+    };
+    const namesPrompt = buildNamesPrompt({
+        ...naming, earlier: earlier.length ? { titles: earlier.map(entry => entry.title), headings: [...new Set(earlier.map(({ group }) => group).filter(Boolean))] } : null
     });
     const words = answer => list(answer).map(said).filter(word => word.length > 1).slice(0, 60);
-    const found = await kept(namesPrompt, 'adlar', () => structured(run, namesPrompt, data => (data.names && typeof data.names === 'object' ? {
+    const askNames = () => structured(run, namesPrompt, data => (data.names && typeof data.names === 'object' ? {
         names: data.names, groups: list(data.groups), same: data.same,
         describing: { beings: words(data.describing?.beings), things: words(data.describing?.things) }
-    } : null), { label: `[${title} · ${t('server.callNames')}]` }, { signal }));
+    } : null), { label: `[${title} · ${t('server.callNames')}]` }, { signal });
+    // Every page of the volumes before changes what is asked. Entries written one by one go on with the names of the first
+    // time, or each of them would pay for all names again; the writing of everything asks anew and moves them to its headings.
+    const found = await kept(single ? buildNamesPrompt({ ...naming, earlier: null }) : namesPrompt, 'adlar', askNames);
     const namesOf = new Map(all.map((subject, id) => [subject.key, [...new Set([
         ...list(found?.names[id]).map(said), subject.title
     ])].filter(name => name.length > 1).slice(0, MAX_NAMES)]));
@@ -570,7 +575,7 @@ async function writePages({ title, groups, sources, language, run, cached, save,
         const entry = entryOf.get(subject.key);
         return { group: headingOf(subject), ...(entry && subjectKey(entry.title) !== subject.key ? { continues: entry.title } : {}) };
     };
-    if (found && !settled) for (const subject of all) if (skip(subject.title)) amend(subject.title, standsAt(subject));
+    if (found && !settled && !single) for (const subject of all) if (skip(subject.title)) amend(subject.title, standsAt(subject));
 
     // A tie may call a subject by another of its names; one that two subjects share leads to neither.
     const known = new Map();

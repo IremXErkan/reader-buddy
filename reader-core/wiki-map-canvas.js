@@ -4,7 +4,8 @@
 const INK = '#eeeae0', VOID = '#0a0e0d', FONT = "'Inter', system-ui, sans-serif";
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const ease = t => 1 - (1 - t) ** 4;
-const FOCUS_ZOOM = Math.log(1.3);       // how far one zooms in on a node before the map turns to it
+const MOST_ZOOM = 10;                   // how many times closer than the whole map one can come
+const FOCUS_ZOOM = Math.log(1.3);       // how far one zooms in on a node, past that, before the map turns to it
 const LEAVE_ZOOM = Math.log(1.15);
 const NARROW = 620;                     // a stage of a phone: smaller nodes, narrower names, room for the buttons on top
 const HUD = 58;                         // the buttons at the foot of the map
@@ -50,7 +51,7 @@ export function assignSlots(angles, slots) {
     return out;
 }
 
-/** The network inside `host`. `on` = { hover(item), focus(item|null), open(item), click(item), zoom(percent, atStart, atEnd) }. */
+/** The network inside `host`. `on` = { hover(item), focus(item|null), open(item), click(item), tie(a, b, box) and tie(null) once the map moves, zoom(percent, atStart, atEnd) }. */
 export function mountNetwork(host, on) {
     const view = document.createElement('canvas');
     view.className = 'wiki-net';
@@ -64,7 +65,8 @@ export function mountNetwork(host, on) {
     let focus = null, members = [], camBefore = null;         // the node looked at, and what is gathered around it
     let hover = null, lit = null, dim = 0, closest = null;
     let move = null, camMove = null, raf = 0, last = 0;       // the running glide, that of the camera
-    let boxes = [], push = { node: null, sum: 0, at: 0, cam: null }, quietUntil = 0;
+    let phrases = [], asked = null, pointed = null;           // the phrases on screen, the tie whose text is open, the one under the pointer
+    let boxes = [], push = { node: null, sum: 0, at: 0 }, motion = { at: 0, asks: false }, quietUntil = 0;
 
     const far = () => cam.k / fitK;
     const home = n => ({ x: n.hx * cam.k + cam.x, y: n.hy * cam.k + cam.y });
@@ -238,6 +240,8 @@ export function mountNetwork(host, on) {
         return true;
     }
 
+    const sameTie = (a, b) => !!a && !!b && (a.a.id === b.a.id && a.b.id === b.b.id || a.a.id === b.b.id && a.b.id === b.a.id);
+
     /** The phrase of a tie on its own line, at the first spot that covers nothing. */
     function drawPhrase(e, taken, alpha, must) {
         if (!e.relation || alpha < .02) return;
@@ -246,9 +250,11 @@ export function mountNetwork(host, on) {
         const box = [.5, .57, .43, .64, .36, .71, .78, .29, .84].map(at).find(b => !hits(b, taken) && b.x1 > 0 && b.x2 < W && b.y1 > 0 && b.y2 < H - 6) || (must && at(.5));
         if (!box) return;
         taken.push(box);
+        phrases.push({ ...box, e, alpha });
+        const up = sameTie(e, asked) || sameTie(e, pointed);
         ctx.beginPath(); ctx.roundRect(box.x1, box.y1, w * 2, 19, 9.5);
-        ctx.globalAlpha = alpha * .95; ctx.fillStyle = '#121d1a'; ctx.fill();
-        ctx.globalAlpha = alpha * .6; ctx.strokeStyle = e.b.color; ctx.lineWidth = 1; ctx.stroke();
+        ctx.globalAlpha = alpha * .95; ctx.fillStyle = up ? '#23423a' : '#121d1a'; ctx.fill();
+        ctx.globalAlpha = alpha * (up ? 1 : .6); ctx.strokeStyle = up ? '#fff' : e.b.color; ctx.lineWidth = 1; ctx.stroke();
         ctx.globalAlpha = alpha; ctx.fillStyle = '#e6efec'; ctx.font = font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(text, (box.x1 + box.x2) / 2, (box.y1 + box.y2) / 2 + .5);
     }
@@ -257,7 +263,7 @@ export function mountNetwork(host, on) {
         if (!W || !nodes.length) return;
         const ratio = view.width / W, e = glide(), back = move ? move.back + ((focus ? .13 : 1) - move.back) * e : focus ? .13 : 1;
         for (const n of nodes) place(n, e, back);
-        boxes = [];
+        boxes = []; phrases = [];
         ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, view.width, view.height);
 
         // The lines stay with the places of the overview; while nodes find those places, the lines fade in.
@@ -403,21 +409,39 @@ export function mountNetwork(host, on) {
         return best || boxes.find(b => x > b.x1 && x < b.x2 && y > b.y1 && y < b.y2 && b.n.alpha > .5)?.n || null;
     }
 
-    /** Zooming in on a node is asking about it: a little further, and the map turns to it. Zooming out leads back. */
+    /** The tie whose phrase stands here. A phrase lies above the dots, so it is asked before them. */
+    const tieAt = (x, y, reach = 0) => phrases.find(b => b.alpha > .4 && x > b.x1 - reach && x < b.x2 + reach && y > b.y1 - reach && y < b.y2 + reach)?.e || null;
+
+    function setPointed(tie) {
+        if (tie === pointed) return;
+        pointed = tie;
+        view.style.cursor = tie || hover ? 'pointer' : '';
+        wake();
+    }
+
+    /** The text of a tie stands beside its phrase; when the map moves away under it, it closes. */
+    const dropTie = () => { if (asked) { asked = null; on.tie(null); } };
+
+    /** Zooming comes closer and opens nothing on the way, however full the map is. Only who is as close as it goes and then
+     *  zooms in on a node once more asks about it, and the map turns to it. Zooming out leads back. */
     function zoomBy(factor, x, y, reach = 0) {
         const time = performance.now(), amount = Math.log(factor);
+        // One long movement that ends at the limit asks nothing: the next one does.
+        if (time - motion.at > 450) motion.asks = far() >= MOST_ZOOM * .99;
+        motion.at = time;
         if (time < quietUntil || !nodes.length) return;
-        const n = nodeAt(x, y, reach + (focus ? 0 : 12 * Math.max(0, Math.log2(far()))));
-        if (n !== push.node || time - push.at > 700 || Math.sign(amount) !== Math.sign(push.sum || amount)) push = { node: n, sum: 0, cam: { ...cam } };
+        dropTie();
+        const n = nodeAt(x, y, reach);
+        if (n !== push.node || time - push.at > 700 || Math.sign(amount) !== Math.sign(push.sum || amount)) push = { node: n, sum: 0 };
         push.at = time; push.sum += amount;
         if (focus) {
             if (push.sum < -LEAVE_ZOOM) { quietUntil = time + 420; on.focus(null); }
             else if (n && n !== focus && push.sum > FOCUS_ZOOM) { quietUntil = time + 420; on.focus(n.item); }
             return;
         }
-        if (n && push.sum > FOCUS_ZOOM) { quietUntil = time + 420; camBefore = push.cam; on.focus(n.item); return; }
+        if (n && motion.asks && push.sum > FOCUS_ZOOM) { quietUntil = time + 420; camBefore = { ...cam }; on.focus(n.item); return; }
         camMove = null;
-        const k = clamp(cam.k * factor, fitK, fitK * 10), ratio = k / cam.k;
+        const k = clamp(cam.k * factor, fitK, fitK * MOST_ZOOM), ratio = k / cam.k;
         cam = k <= fitK * 1.001 ? whole() : hold({ k, x: x - (x - cam.x) * ratio, y: y - (y - cam.y) * ratio });
         told(); wake();
     }
@@ -432,8 +456,10 @@ export function mountNetwork(host, on) {
         fingers.set(event.pointerId, p);
         view.setPointerCapture(event.pointerId);
         if (fingers.size === 2) { const [a, b] = fingers.values(); pinch = Math.hypot(a.x - b.x, a.y - b.y); grip = null; return; }
-        const n = nodeAt(p.x, p.y, event.pointerType === 'touch' ? 9 : 0);
-        grip = { p, n, cam: { ...cam }, hx: n?.hx, hy: n?.hy, moved: false };
+        // A finger that is nearer to a dot than to a phrase means the dot.
+        const touch = event.pointerType === 'touch', tie = tieAt(p.x, p.y) || (touch && !nodeAt(p.x, p.y, 9) && tieAt(p.x, p.y, 8)) || null;
+        const n = tie ? null : nodeAt(p.x, p.y, touch ? 9 : 0);
+        grip = { p, n, tie, cam: { ...cam }, hx: n?.hx, hy: n?.hy, moved: false };
     };
     view.onpointermove = event => {
         const p = spot(event);
@@ -443,11 +469,12 @@ export function mountNetwork(host, on) {
             if (pinch && Math.abs(d - pinch) > 2) { zoomBy(d / pinch, (a.x + b.x) / 2, (a.y + b.y) / 2, 14); pinch = d; }
             return;
         }
-        if (!grip) { if (event.pointerType !== 'touch') setHover(nodeAt(p.x, p.y)); return; }
+        if (!grip) { if (event.pointerType !== 'touch') { const tie = tieAt(p.x, p.y); setHover(tie ? null : nodeAt(p.x, p.y)); setPointed(tie); } return; }
         const dx = p.x - grip.p.x, dy = p.y - grip.p.y;
         if (!grip.moved && Math.hypot(dx, dy) < 6) return;
         grip.moved = true;
         if (focus) return;
+        dropTie();
         if (grip.n) {
             grip.n.hx = grip.hx + dx / cam.k; grip.n.hy = grip.hy + dy / cam.k;
             buildPaths();
@@ -461,16 +488,17 @@ export function mountNetwork(host, on) {
         fingers.delete(event.pointerId);
         if (fingers.size) { grip = null; return; }
         const g = grip;
-        grip = null; pinch = null; view.style.cursor = hover ? 'pointer' : '';
+        grip = null; pinch = null; view.style.cursor = hover || pointed ? 'pointer' : '';
         if (!g || g.moved || event.type === 'pointercancel') return;
         const time = performance.now();
         // The second click of a double one belongs to the node of the first, which may have glided away.
         if (lastClick && time - lastClick.time < 380) { const { item } = lastClick; lastClick = null; on.open(item); return; }
         lastClick = g.n ? { item: g.n.item, time } : null;
+        if (g.tie) { asked = g.tie; on.tie(g.tie.a.item, g.tie.b.item, phrases.find(b => sameTie(b.e, asked)) || { x1: g.p.x, x2: g.p.x, y1: g.p.y, y2: g.p.y }); wake(); return; }
         if (g.n) { camBefore ??= { ...cam }; on.click(g.n.item); } else if (focus) on.focus(null);
     };
     view.onpointerup = view.onpointercancel = release;
-    view.onpointerleave = () => { if (!grip) setHover(null); };
+    view.onpointerleave = () => { if (!grip) { setHover(null); setPointed(null); } };
     const wheel = event => {
         event.preventDefault();
         const p = spot(event), delta = event.deltaY * (event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? 400 : 1);
@@ -494,7 +522,8 @@ export function mountNetwork(host, on) {
     view.onblur = () => setHover(null);
 
     // Where the nodes stand, for tests and measurements: a canvas holds no elements to ask.
-    view.standing = () => ({ focus: focus?.id ?? null, far: far(), gliding: !!move, nodes: nodes.map(({ id, title, kind, x, y, r, alpha, member }) => ({ id, title, kind, x, y, r, alpha, member: !!member })), names: boxes.map(({ n, x1, y1, x2, y2 }) => ({ id: n.id, x1, y1, x2, y2 })) });
+    view.standing = () => ({ focus: focus?.id ?? null, far: far(), gliding: !!move, nodes: nodes.map(({ id, title, kind, x, y, r, alpha, member }) => ({ id, title, kind, x, y, r, alpha, member: !!member })), names: boxes.map(({ n, x1, y1, x2, y2 }) => ({ id: n.id, x1, y1, x2, y2 })),
+        phrases: phrases.map(({ e, alpha, x1, y1, x2, y2 }) => ({ from: e.a.id, to: e.b.id, relation: e.relation, alpha, x1, y1, x2, y2 })) });
 
     return {
         view,
@@ -577,6 +606,8 @@ export function mountNetwork(host, on) {
             gather(); start(520, back); told();
             return fit;
         },
+        /** The text of a tie was closed. */
+        letGo() { asked = null; wake(); },
         zoom(factor) { zoomBy(factor, W / 2, (H - HUD) / 2); },
         fit() {
             if (focus) { camBefore = null; on.focus(null); }
@@ -584,7 +615,7 @@ export function mountNetwork(host, on) {
             camMove = { from: { ...cam }, to: whole(), start: performance.now(), time: still ? 1 : 380 };
             wake();
         },
-        hide() { view.hidden = true; setKey = ''; nodes = []; byId = new Map(); edges = []; focus = null; members = []; hover = lit = null; },
+        hide() { view.hidden = true; setKey = ''; nodes = []; byId = new Map(); edges = []; focus = null; members = []; hover = lit = asked = pointed = null; phrases = []; },
         dispose() { cancelAnimationFrame(raf); view.removeEventListener('wheel', wheel); view.remove(); }
     };
 }

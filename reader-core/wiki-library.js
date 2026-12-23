@@ -288,7 +288,8 @@ export function buildLibraryMapEntries({ documents = [], groups = [], links = []
             edgeMeta.set(key, {
                 relation: String(meta.relation || prev?.relation || '').trim(),
                 why: String(meta.why || prev?.why || '').trim(),
-                scope: meta.scope || prev?.scope || 'cross'
+                scope: meta.scope || prev?.scope || 'cross',
+                link: meta.link || prev?.link
             });
         }
     };
@@ -305,7 +306,8 @@ export function buildLibraryMapEntries({ documents = [], groups = [], links = []
                 recordEdgeMeta(fromNode, toNode, {
                     relation: localLink.relation,
                     why: localLink.why,
-                    scope: 'local'
+                    scope: 'local',
+                    link: { ...localLink, from: { book: docIdx, note: localLink.from }, to: { book: docIdx, note: localLink.to } }
                 });
             }
         }
@@ -339,12 +341,14 @@ export function buildLibraryMapEntries({ documents = [], groups = [], links = []
             recordEdgeMeta(fromNode, toNode, {
                 relation: link.relation,
                 why: link.why,
+                link,
                 scope: acrossEditions ? 'edition' : 'cross'
             });
             if (entries[to.book] && fromNode !== to.book) {
                 recordEdgeMeta(fromNode, to.book, {
                     relation: link.relation,
                     why: link.why,
+                    link,
                     scope: acrossEditions ? 'edition' : 'cross'
                 });
             }
@@ -352,6 +356,7 @@ export function buildLibraryMapEntries({ documents = [], groups = [], links = []
                 recordEdgeMeta(toNode, from.book, {
                     relation: link.relation,
                     why: link.why,
+                    link,
                     scope: acrossEditions ? 'edition' : 'cross'
                 });
             }
@@ -370,6 +375,7 @@ export function buildLibraryMapEntries({ documents = [], groups = [], links = []
             recordEdgeMeta(from.book, to.book, {
                 relation: link.relation,
                 why: link.why,
+                link,
                 scope: 'cross'
             });
         }
@@ -1985,6 +1991,43 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
             return step;
         }
 
+        /** What a tie of the map says: its two ends in the words of their books, and why they are tied. */
+        function describeTie(meta, look) {
+            if (!meta?.link) return null;
+            const card = node('div');
+            const show = link => {
+                const { from, to } = link;
+                const end = side => {
+                    const doc = documents[side.book], note = side.note != null ? doc?.notes?.[side.note] : null, id = resolveLinkNodeId(side);
+                    const name = note?.title || side.wikiTitle, place = note?.source ? source(note.source) : side.page ? pageName(side.page) : '';
+                    return renderFlowStep({
+                        bookTitle: name || doc?.title || '',
+                        placeLabel: [name && doc?.title, place].filter(Boolean).join(' · '),
+                        onFocusNode: () => { if (id != null) look(entries[id]); }
+                    });
+                };
+                const ends = node('div', '', 'atlas-flow');
+                ends.append(end(from), end(to));
+                card.replaceChildren(node('h4', link.relation || t('wikiMap.tie')), node('p', plainWikiText(formatExplanation(link.why, from, to)), 'wiki-tie-why'), ends);
+                // The line between two books stands for every tie between them; its phrase is that of one.
+                const others = from.book === to.book ? [] : links.filter(other => other !== link && other.relation &&
+                    (other.from.book === from.book && other.to.book === to.book || other.from.book === to.book && other.to.book === from.book));
+                if (!others.length) return;
+                const more = node('details');
+                more.append(node('summary', t('wikiMap.moreTies', { count: others.length })));
+                for (const other of others) {
+                    const nameOf = side => documents[side.book]?.notes?.[side.note]?.title || side.wikiTitle || documents[side.book]?.title || '';
+                    const row = button(other.relation, () => { show(other); card.parentElement.scrollTop = 0; });
+                    row.className = 'wiki-tie-other';
+                    row.append(node('small', `${nameOf(other.from)} → ${nameOf(other.to)}`));
+                    more.append(row);
+                }
+                card.append(more);
+            };
+            show(meta.link);
+            return card;
+        }
+
         function renderCrossMapSection(jumps) {
             if (!jumps.length) return null;
             const wrap = node('div', '', 'atlas-flow');
@@ -2349,7 +2392,7 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
             if (picked) picked.focused = !!entry;
         };
         result.classList.remove('is-looking');
-        map = mountWikiMap(mapGroups, entries, entry => select(entry, true), { storyArcs, edgeMeta, onLook });
+        map = mountWikiMap(mapGroups, entries, entry => select(entry, true), { storyArcs, edgeMeta, onLook, describeTie });
         if (stay && entries[stay.id]) {
             if (stay.focused) map.select(entries[stay.id]);
             select(entries[stay.id], false, stay.noteIndex);

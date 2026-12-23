@@ -605,6 +605,15 @@ for (const mode of ['local', 'vps']) {
                         return [...range.getClientRects()].every(rect => rect.left >= viewport.left && rect.right <= viewport.right &&
                             rect.top >= viewport.top && rect.bottom <= viewport.bottom);
                     }), true, 'Every caption line is visible on the same reading page');
+                    assert.deepEqual(await page.evaluate(() => [document.querySelector('.epub-chapter'), document.getElementById('personal-ai')].map(home => {
+                        const link = document.createElement('a');
+                        link.href = '#';
+                        link.className = 'ai-inline-cite';
+                        home.append(link);
+                        const { textDecorationLine } = getComputedStyle(link);
+                        link.remove();
+                        return textDecorationLine;
+                    })), ['underline', 'none'], "The book's own styles stay inside the book");
                     await jumpTo(page, total);
                     assert.match(await page.$eval('.epub-chapter', chapter => chapter.textContent), /final chapter remains reachable/);
                     await jumpTo(page, geometry.captionColumns[0][0] + 1);

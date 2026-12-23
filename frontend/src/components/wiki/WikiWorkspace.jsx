@@ -277,6 +277,9 @@ export function WikiWorkspace() {
                             <div id="wiki-writing" className="wiki-writing" hidden>
                                 <span id="wiki-writing-note" role="status" />
                                 <a href="/calls" id="wiki-writing-watch" className="wiki-watch" hidden>{t('calls.watch')}</a>
+                                <label id="wiki-writing-by" hidden>
+                                    {t('wikiView.writer')} <select id="wiki-writing-model" />
+                                </label>
                                 <button type="button" id="wiki-writing-run" />
                             </div>
                             <button type="button" id="wiki-remark-open" aria-expanded="false" aria-controls="wiki-remark" hidden>

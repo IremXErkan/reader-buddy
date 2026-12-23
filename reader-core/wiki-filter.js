@@ -383,15 +383,17 @@ export function composeSeriesPage(layers, visible) {
     };
 }
 
-/** An article with its page as far as `visible` goes; in a series also `home`, the newest volume that tells of it, and the
- *  volume its `picture` was drawn for (`pictured`). */
+/** An article with its page as far as `visible` goes; in a series also `home`, the newest volume that tells of it, the
+ *  volume its `picture` was drawn for (`pictured`), and `unwritten`: how many of its open volumes only have notes. */
 function withPage({ layers, ...article }, visible) {
     if (!layers) return article.page ? { ...article, page: filterWikiPage(article.page, visible) } : article;
     const page = composeSeriesPage(layers, visible);
     const seen = layers.filter(({ volume, bookId, page: own }) => own && composeSeriesPage([{ volume, bookId, page: own }], visible));
     const drawn = seen.findLast(({ picture }) => picture), placed = ({ bookId, volume, title }) => ({ bookId, volume, title });
+    const unwritten = layers.filter(({ volume, bookId, page: own, notes = [] }) => !own
+        && notes.some(({ pos, quote }) => visible(pos && { ...pos, volume, bookId }, quote))).length;
     return {
-        ...article, ...(page ? { page } : {}), ...(seen.length ? { home: placed(seen.at(-1)) } : {}),
+        ...article, unwritten, ...(page ? { page } : {}), ...(seen.length ? { home: placed(seen.at(-1)) } : {}),
         ...(drawn ? { picture: drawn.picture, pictured: placed(drawn) } : {})
     };
 }

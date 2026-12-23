@@ -723,7 +723,48 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
         viewSwitch.append(button);
     }
     pan.append(viewSwitch);
+    const tieCard = document.createElement('section');
+    tieCard.className = 'wiki-tie-card';
+    tieCard.tabIndex = -1;
+    tieCard.hidden = true;
+    tieCard.setAttribute('aria-label', t('wikiMap.tie'));
+    pan.append(tieCard);
+
+    function closeTie() {
+        if (tieCard.hidden) return;
+        tieCard.hidden = true;
+        tieCard.replaceChildren();
+        net.letGo();
+    }
+
+    /** What a tie means, right below its phrase, or above it in the lower half of the map. */
+    function openTie(a, b, box) {
+        if (!a) { closeTie(); return; }
+        const text = options.describeTie?.(edgeMeta?.get(pairKey(a.id, b.id)), look);
+        if (!text) return;
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'wiki-tie-close';
+        close.textContent = '×';
+        close.title = t('common.close');
+        close.setAttribute('aria-label', t('common.close'));
+        close.onclick = () => { closeTie(); net.view.focus({ preventScroll: true }); };
+        tieCard.replaceChildren(close, text);
+        const wide = pan.clientWidth, high = pan.clientHeight, width = Math.min(340, wide - 24), below = box.y1 + box.y2 < high;
+        Object.assign(tieCard.style, {
+            width: width + 'px',
+            left: Math.max(12, Math.min(wide - width - 12, (box.x1 + box.x2 - width) / 2)) + 'px',
+            top: below ? box.y2 + 8 + 'px' : 'auto',
+            bottom: below ? 'auto' : high - box.y1 + 8 + 'px',
+            maxHeight: (below ? high - box.y2 : box.y1) - 20 + 'px'
+        });
+        tieCard.hidden = false;
+        tieCard.scrollTop = 0;
+        tieCard.focus({ preventScroll: true });
+    }
+
     const net = mountNetwork(pan, {
+        tie: openTie,
         hover(item) {
             if (!atlas) return;
             const kind = item && t(item.kind === 'book' ? 'wikiMap.book' : item.kind === 'theme' ? 'wikiMap.theme' : item.kind === 'wiki' ? 'wikiMap.wikiEntry' : 'atlas.concept');
@@ -1349,6 +1390,7 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
 
     /** Turns the map to an entry, or back to the whole. */
     function highlight(item) {
+        closeTie();
         if (item !== expanded) page = 0;
         expanded = item;
         draw();
@@ -1394,7 +1436,8 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
     open.onclick = () => { if (expanded) read(expanded); };
     el('map').onkeydown = event => {
         if (event.key !== 'Escape') return;
-        if (expanded) look(null);
+        if (!tieCard.hidden) { closeTie(); net.view.focus({ preventScroll: true }); }
+        else if (expanded) look(null);
         else if (frame.classList.contains('is-full')) void setFull(false);
     };
 
@@ -1436,6 +1479,7 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
             net.dispose();
             hud.remove();
             viewSwitch.remove();
+            tieCard.remove();
             moreBtn.hidden = true;
             moreBtn.onclick = null;
             pan.classList.remove('is-comparing', 'is-metro');

@@ -439,7 +439,7 @@ export function createReaderChat({ context, accounts, send, characters, speech, 
 
     function accountChanged() {
         const account = connected.find(item => item.id === provider.value);
-        character.setAccount({ provider: provider.value || null, model: model.value || null, canImage: !!account?.piProLinked });
+        character.setAccount({ provider: provider.value || null, model: model.value || null, canImage: !!account?.piProLinked || provider.value === 'gpt' });
     }
 
     function startNewChat() {

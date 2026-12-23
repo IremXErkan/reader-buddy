@@ -58,7 +58,7 @@ function createAiCharactersController({ coordinator, piDriver, characters, chatB
             const { signal } = lock;
             const account = await coordinator.providerState(uid, provider, signal);
             if (!account.linked) throw httpError(409, t('server.linkFirst'));
-            if (style === 'image' && !(provider === 'gemini' && account.piProLinked)) {
+            if (style === 'image' && provider !== 'gpt' && !(provider === 'gemini' && account.piProLinked)) {
                 throw httpError(409, t('server.noImages'));
             }
             const model = piDriver.chooseModel(provider, req.body.model, { models: account.models, defaultModel: account.defaultModel }).id;
@@ -84,6 +84,7 @@ function createAiCharactersController({ coordinator, piDriver, characters, chatB
                     id: state.id, bookId, style: state.style, unlimited, signal,
                     agyHome: path.join(piHome, 'antigravity'),
                     run: prompt => runner.run({ prompt, label: t('server.callDrawing'), bookId, signal, emit() {} }),
+                    ...(provider === 'gpt' ? { tool: work => piDriver.drawPictures(provider, piHome, { label: t('server.callDrawing'), bookId, model, size: '1024x1024', signal }, work) } : {}),
                     record: work => piDriver.recordCall(piHome, { label: t('server.callDrawing'), bookId, provider, model, signal }, work),
                     report: status => { state.status = status; }
                 });

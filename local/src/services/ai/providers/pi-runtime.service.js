@@ -16,7 +16,6 @@ const {
     defaultModelFor,
     pickDefaultModel,
     chooseModel,
-    parseModelVariant,
     normalizeProviderError
 } = require('../registry.service');
 const { createPiTools } = require('../chat/tools.service');
@@ -36,7 +35,6 @@ const DEFAULT_SESSION_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_ACP_SESSION_TTL_MS = 5 * 60 * 1000;
 const MAX_POOLED_SESSIONS = 32;
 const MAX_ACP_SESSIONS = Math.max(1, Number(process.env.READER_MAX_ACP_SESSIONS) || 4);
-const LEVELS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 const chatSessions = new Map();
 const activePromptRunners = new Set();
 
@@ -661,18 +659,26 @@ async function runPrompt(id, piHome, { prompt, label, model, signal, emit, clien
     }
 }
 
-/** One picture from the image tool of a linked ChatGPT account, as an image file in memory. */
-async function drawPicture(id, piHome, { prompt, model, size = '1536x1024', label, bookId, signal, prepareRuntime = prepareProviderRuntime } = {}) {
+/** Pictures that belong together from the image tool of a linked ChatGPT account, one call among the others of the
+ *  account: `work` gets `draw(prompt, { reference })`, which gives { picture, text }, the picture as an image file in
+ *  memory. Nothing is remembered between two of them; `reference` (such a picture) is what the next one changes. */
+async function drawPictures(id, piHome, { model, size = '1536x1024', label, bookId, signal, prepareRuntime = prepareProviderRuntime } = {}, work) {
     if (id !== 'gpt') throw httpError(409, t('server.noPictures', { name: specFor(id).name }));
     const { agentPkg, runtime, modelObj, chosen } = await prepareRuntime({ id, piHome, model, signal });
     const about = { label, bookId, provider: id, model: chosen.id, signal };
-    return (await sessions.record(agentPkg, piHome, about, turn => turn(prompt, () => paint({ id, runtime, modelObj, prompt, size, signal })))).picture;
+    return sessions.record(agentPkg, piHome, about, turn => work((prompt, { reference = null } = {}) =>
+        turn(prompt, () => paint({ id, runtime, modelObj, prompt, reference, size, signal }))));
 }
 
-async function paint({ id, runtime, modelObj, prompt, size, signal }) {
+const drawPicture = async (id, piHome, { prompt, ...options } = {}) => (await drawPictures(id, piHome, options, draw => draw(prompt))).picture;
+
+async function paint({ id, runtime, modelObj, prompt, reference, size, signal }) {
     let picture = null, refusal = null;
     const answer = await runtime.complete(modelObj, {
-        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }], timestamp: Date.now() }]
+        messages: [{
+            role: 'user', timestamp: Date.now(),
+            content: [{ type: 'text', text: prompt }, ...(reference ? [{ type: 'image', data: reference.toString('base64'), mimeType: 'image/webp' }] : [])]
+        }]
     }, {
         signal,
         transport: 'sse',
@@ -901,18 +907,6 @@ function createPromptRunner(id, piHome, {
         }
     }
 
-    /** The model a question is put to: the reader's own choice, thought about at least at `least` where the account offers that. */
-    async function targetFor(least, signal) {
-        const own = { modelObj: prep.modelObj, chosen: prep.chosen };
-        const variant = parseModelVariant(prep.chosen?.id), level = currentThinkingLevel || variant?.thinkingLevel;
-        if (!least || LEVELS.indexOf(least) <= LEVELS.indexOf(level)) return own;
-        if (currentProviderId !== acpProvider.ACP_PROVIDER_ID) return { ...own, chosen: { ...own.chosen, thinkingLevel: least } };
-        // Antigravity lists every level as a model of its own and refuses one that it does not list.
-        const wanted = `${variant?.modelId || prep.chosen.modelId}-${least}`;
-        const catalog = await acpProvider.discoverModels(piHome, { signal, clientFactory }).catch(() => null);
-        return catalog?.models?.some(({ id: listed }) => listed === wanted) ? resolveTargetOnRuntime(currentId, wanted, signal) : own;
-    }
-
     async function compactLiveSessionIfNeeded(nextPrompt, emit, label) {
         if (nativeCompaction || !singleSession || !liveSession || turnsInSession === 0) return;
         const isAcp = currentProviderId === acpProvider.ACP_PROVIDER_ID;
@@ -933,15 +927,10 @@ function createPromptRunner(id, piHome, {
         compactCount++;
     }
 
-    async function runInSingleSession({ prompt, summaryLabel, thinking, signal, emit }) {
+    async function runInSingleSession({ prompt, summaryLabel, signal, emit }) {
         await applyPendingTarget(signal);
         await compactLiveSessionIfNeeded(prompt, emit, summaryLabel);
         const session = liveSession;
-        const target = await targetFor(thinking, signal), raised = target.chosen !== prep.chosen;
-        const putTo = async ({ modelObj, chosen }) => {
-            if (session.model?.id !== modelObj.id) await session.setModel(modelObj);
-            session.setThinkingLevel(chosen.thinkingLevel);
-        };
         const leafBefore = session.sessionManager?.getLeafId?.() ?? null;
         let onAbort, unsub;
         try {
@@ -961,7 +950,6 @@ function createPromptRunner(id, piHome, {
                 }
             });
 
-            if (raised) await putTo(target);
             await session.prompt(String(prompt || ''), { expandPromptTemplates: false });
             signal?.throwIfAborted();
             const lastAssistant = [...session.messages].reverse().find(m => m.role === 'assistant');
@@ -1007,7 +995,6 @@ function createPromptRunner(id, piHome, {
             if (signal?.aborted) throw err;
             throw normalizeProviderError(currentId, err);
         } finally {
-            if (raised) await putTo(prep).catch(() => {});
             unsub?.();
             if (onAbort) signal?.removeEventListener('abort', onAbort);
         }
@@ -1043,20 +1030,19 @@ function createPromptRunner(id, piHome, {
             };
         },
         /** `tools: false`: this question brings all its material along and is asked without the book tools.
-         *  `thinking`: the least level this question is thought about, where the model offers it.
          *  `label` names the call, which is kept as a session; `bookId` and `key` say what it is about; with `session`
          *  the question goes on in a kept one (pi-sessions.service), with `history` in one built from what was said. */
-        run({ prompt, followUp, summaryLabel = null, label = summaryLabel, bookId, key, session, history, signal, emit, sources = [], bookSources, books, loadBookSources, shell, tools = true, thinking = null } = {}) {
+        run({ prompt, followUp, summaryLabel = null, label = summaryLabel, bookId, key, session, history, signal, emit, sources = [], bookSources, books, loadBookSources, shell, tools = true } = {}) {
             const task = tail.catch(() => {}).then(async () => {
                 signal?.throwIfAborted();
                 if (disposed) throw httpError(409, t('server.runnerClosed'));
                 await ensureReady(signal, label);
                 toolContext = { sources, bookSources, books, loadBookSources, shell, signal, emit };
                 try {
-                    if (singleSession) return await converse(message => runInSingleSession({ prompt: message, summaryLabel, thinking, signal, emit }), prompt, followUp);
+                    if (singleSession) return await converse(message => runInSingleSession({ prompt: message, summaryLabel, signal, emit }), prompt, followUp);
                     await applyPendingTarget(signal);
                     const customTools = kit && tools ? kit.tools(prep.Type) : [];
-                    return await executeOneShotPrompt({ id: currentId, piHome, workDir, prep: { ...prep, ...await targetFor(thinking, signal) }, resourceLoader: tools ? resourceLoader : plainLoader, prompt, followUp, history, about: { label, bookId, key, session }, signal, emit, customTools, observeEvent });
+                    return await executeOneShotPrompt({ id: currentId, piHome, workDir, prep, resourceLoader: tools ? resourceLoader : plainLoader, prompt, followUp, history, about: { label, bookId, key, session }, signal, emit, customTools, observeEvent });
                 } finally {
                     toolContext = null;
                     if (!singleSession) await prep?.resetSession?.().catch(() => {});
@@ -1566,6 +1552,7 @@ module.exports = {
     disconnect,
     runPrompt,
     drawPicture,
+    drawPictures,
     recordCall,
     createPromptRunner,
     createPromptRunnerPool,

@@ -88,7 +88,7 @@ function createSeriesWikis({ db, books }) {
                 const written = same.flatMap(({ key }) => pages.get(key) || []), page = written.length ? joinPages(written) : null;
                 const drawn = same.find(({ key }) => pictures.has(key));
                 entry.layers.push({
-                    bookId, volume, title: drawn?.title || page?.title || same[0].title, page: page && withTitles(page, titleOf, entry.title),
+                    bookId, volume, titles: same.map(({ title }) => title), title: drawn?.title || page?.title || same[0].title, page: page && withTitles(page, titleOf, entry.title),
                     notes: same.flatMap(({ paragraphs }) => paragraphs), ...(drawn ? { picture: pictures.get(drawn.key) } : {})
                 });
             }
@@ -105,6 +105,9 @@ function createSeriesWikis({ db, books }) {
         }));
     }
 
+    /** How many volumes of a series its wiki shows: up to the one the reader is in, with `all` every one. */
+    const openCount = (volumes, all) => (all ? volumes.length : seriesProgress(volumes.map(({ book }) => book)).index + 1);
+
     /** The place of a source or a note in its volume. */
     const placed = (pos, { book, volume }) => pos && { ...pos, volume, bookId: book.id };
 
@@ -116,7 +119,7 @@ function createSeriesWikis({ db, books }) {
         const { name, volumes } = series;
         const wikiOf = new Map(volumes.filter(({ row }) => row).map(({ book, row }) => [book.id, JSON.parse(wikis.get(uid, book.id, row.id).data)]));
         const kind = [...wikiOf.values()].every(wiki => wiki.kind === 'nonfiction') ? 'nonfiction' : 'fiction';
-        const last = all || kind === 'nonfiction' ? volumes.length - 1 : seriesProgress(volumes.map(({ book }) => book)).index;
+        const last = openCount(volumes, all || kind === 'nonfiction') - 1;
         const open = volumes.slice(0, last + 1);
         const sources = {}, groups = new Map();
         for (const [i, item] of open.entries()) for (const [source, meta] of Object.entries(wikiOf.get(item.book.id)?.sources || {})) {
@@ -132,7 +135,7 @@ function createSeriesWikis({ db, books }) {
             if (!groups.has(heading)) groups.set(heading, []);
             groups.get(heading).push({
                 title, ...(character ? { character } : {}), aliases: [...aliases], paragraphs, firstPos: earliestWikiPos(paragraphs.map(({ pos }) => pos)),
-                layers: layers.map(({ notes, ...layer }) => ({ ...layer, ...(layer.page ? {} : { notes: notes.map(note => ({ ...note, pos: note.pos || wikiOf.get(layer.bookId).sources?.[note.source] })) }) }))
+                layers: layers.map(({ notes, titles: _titles, ...layer }) => ({ ...layer, ...(layer.page ? {} : { notes: notes.map(note => ({ ...note, pos: note.pos || wikiOf.get(layer.bookId).sources?.[note.source] })) }) }))
             });
         }
         const read = volumes.filter(({ row }) => row), newest = read.reduce((top, item) => (item.row.created > top.row.created ? item : top)).row;
@@ -174,7 +177,16 @@ function createSeriesWikis({ db, books }) {
     /** The wikis a series wiki is drawn from, in the order of the volumes: [{ bookId, versionId, volume }]. */
     const parts = (uid, id) => volumesWith(uid, id.slice(SERIES_ID.length)).flatMap(({ book, volume, row }) => (row ? { bookId: book.id, versionId: row.id, volume } : []));
 
-    return { list, record, earlier, volumesWith, parts };
+    /** The same for one entry of the series: the volumes the reader has open that tell of it, each with the `titles` it has there. */
+    function partsOf(uid, id, title, { all = false } = {}) {
+        const { volumes } = seriesWith(uid, id.slice(SERIES_ID.length)) || { volumes: [] };
+        const entry = join(uid, volumes.slice(0, openCount(volumes, all))).find(({ title: known }) => subjectKey(known) === subjectKey(title));
+        return (entry?.layers || []).map(({ bookId, volume, titles }) => ({
+            bookId, volume, titles, versionId: volumes.find(({ book }) => book.id === bookId).row.id
+        }));
+    }
+
+    return { list, record, earlier, volumesWith, parts, partsOf };
 }
 
 module.exports = { createSeriesWikis, isSeriesId };
