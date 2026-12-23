@@ -101,8 +101,7 @@ test('semantic connections must cite two real notes, invalid and duplicate links
 
 test('edition matching covers both inventories, accepts split concepts and reuses results after reordering', async () => {
     const { buildLibraryMapEntries } = await import('../reader-core/wiki-library.js');
-    const { editionLayout, overviewNodes } = await import('../reader-core/wiki-map.js');
-    const { bookTies, tiesByBook } = await import('../reader-core/wiki-map-boards.js');
+    const { editionLayout, expandedAtlasNeighborhood, overviewNodes } = await import('../reader-core/wiki-map.js');
     const notes = Array.from({ length: 5 }, (_, i) => ({ title: 'Konu ' + i, quote: 'Metin ' + i }));
     const documents = [
         { id: 'a', title: 'İlk baskı', notes: [...notes, { title: 'Soru', exercise: true, quote: 'Soru metni' }] },
@@ -134,7 +133,9 @@ test('edition matching covers both inventories, accepts split concepts and reuse
     const { entries, noteNodeIdByKey } = buildLibraryMapEntries({ ...next, documents: reordered });
     assert.deepEqual(overviewNodes(entries).map(e => e.kind), ['book', 'book']);
     const split = entries[noteNodeIdByKey.get('1:3')];
-    assert.deepEqual(tiesByBook(split, entries, bookTies(entries)).map(({ rows }) => rows.length), [0, 2]);
+    const neighborhood = expandedAtlasNeighborhood(split, entries);
+    assert.equal(neighborhood.filter(e => e.kind === 'book').length, 2);
+    assert.equal(neighborhood.filter(e => e.kind === 'note').length, 3);
     for (const width of [320, 820]) {
         const paired = editionLayout(entries, width);
         assert.equal(paired.matches, 5);
@@ -1196,8 +1197,8 @@ test('the library map hides leaves on the overview but keeps a handle for isolat
     assert.deepEqual(overviewNodes([entries[6]]), [entries[6]]);
 });
 
-test('incremental synthesis sends book evidence only for changes and preserves links between unchanged books', async () => {
-    const book = (id, quote) => ({ id, title: id, notes: [{ title: id, quote }] });
+test('incremental synthesis sends what was noted about every concept and preserves links between unchanged books', async () => {
+    const book = (id, quote) => ({ id, title: id, notes: [{ title: id, text: 'Özet ' + quote, quote }] });
     const documents = [book('a', 'Kanıt deseni A'), book('b', 'Kanıt deseni B'), book('c', 'Kanıt deseni C'), book('d', 'Yeni kanıt D')];
     const existing = { from: { book: 0, note: 0 }, to: { book: 1, note: 0 }, why: 'Önceki bağlantı' };
     const result = await synthesizeIncremental({
@@ -1207,9 +1208,9 @@ test('incremental synthesis sends book evidence only for changes and preserves l
         vaultCandidates: new Map([['d', [{ bookId: 'a', matchedTitle: 'a' }]]]),
         async run(prompt) {
             const { changedBooks, unchangedBooks } = JSON.parse(prompt.split('\n').at(-1));
-            assert.equal(changedBooks[0].concepts[0].evidence, 'Yeni kanıt D');
+            assert.equal(changedBooks[0].concepts[0].summary, 'Özet Yeni kanıt D');
             assert.deepEqual(changedBooks[0].vaultMatches, [{ book: 'B0', matched: 'a' }]);
-            assert.equal(unchangedBooks[0].concepts[0].evidence, undefined);
+            assert.equal(unchangedBooks[0].concepts[0].summary, 'Özet Kanıt deseni A');
             return JSON.stringify({ assignments: [{ book: 'B3', group: 'G0' }], links: [
                 { from: 'B3N0', to: 'B0N0', relation: 'Ortak yöntem', why: 'Yeni bağlantı' },
                 { from: 'B1N0', to: 'B2N0', relation: 'Kapsam dışı', why: 'İkisi de önceki kitap' }
@@ -1776,8 +1777,7 @@ test('bidirectional wiki–atlas sync: dedicated wikis skip re-reading, map note
 
 test('concept note nodes, cross-book shared concepts, atlasDocToWiki and concept-to-books neighborhood selection', async () => {
     const { atlasDocToWiki, buildLibraryMapEntries } = await import('../reader-core/wiki-library.js');
-    const { overviewNodes } = await import('../reader-core/wiki-map.js');
-    const { bookTies, tiesBetween, tiesByBook } = await import('../reader-core/wiki-map-boards.js');
+    const { overviewNodes, expandedAtlasNeighborhood } = await import('../reader-core/wiki-map.js');
     const { wikiLinks } = await import('../reader-core/wiki-links.js');
     const { filterModularWiki } = await import('../reader-core/wiki-filter.js');
 
@@ -1862,15 +1862,21 @@ test('concept note nodes, cross-book shared concepts, atlasDocToWiki and concept
     assert.ok(!overviewIds.has(neuroLeafNode.id), 'Single-book leaf concept stays hidden on overview');
 
     // 4. Focusing a concept node surfaces EVERY book that covers it alongside its linked concepts!
-    const ties = bookTies(built.entries), [brain, sim, homo] = built.entries;
-    const model = tiesByBook(brainModelNode, built.entries, ties);
-    assert.deepEqual(model.map(({ book }) => book.bookIndex), [0, 1], 'its own book first, then the one it is tied to');
-    assert.ok(model[1].rows.some(({ to }) => to.id === simHyperNode.id));
-    assert.deepEqual(tiesByBook(brainBilincNode, built.entries, ties).map(({ book }) => book.bookIndex), [0, 2]);
-    // A book lists the same ties by the book on the other side, whichever of the two is asked.
-    assert.deepEqual(tiesBetween(ties, sim, brain).map(({ from, to }) => [from.id, to.id]), tiesBetween(ties, brain, sim).map(({ from, to }) => [to.id, from.id]));
-    assert.ok(tiesBetween(ties, brain, homo).some(({ from, to }) => from === brainBilincNode && to === homoBilincNode));
-    assert.equal(tiesBetween(bookTies(built.entries, { shared: false }), brain, homo).length, 0, 'shared titles can be left out');
+    const modelNeighborhood = expandedAtlasNeighborhood(brainModelNode, built.entries);
+    assert.equal(modelNeighborhood[0].id, brainModelNode.id);
+    assert.deepEqual(
+        modelNeighborhood.filter(e => e.kind === 'book').map(e => e.bookIndex),
+        [0, 1],
+        'Focusing İçsel Modeller selects both Brain and Simülakrlar book nodes'
+    );
+    assert.ok(modelNeighborhood.some(e => e.id === simHyperNode.id));
+
+    const bilincNeighborhood = expandedAtlasNeighborhood(brainBilincNode, built.entries);
+    assert.deepEqual(
+        bilincNeighborhood.filter(e => e.kind === 'book').map(e => e.bookIndex),
+        [0, 2],
+        'Focusing shared Bilinç selects both Brain and Homo Deus book nodes'
+    );
 
     // 5. Disabling includeEntries drops concept nodes cleanly.
     const booksOnly = buildLibraryMapEntries({ documents: docs, groups, links, wikiEntries: [], includeEntries: false });
@@ -2184,6 +2190,49 @@ test('library_map_versions seeds legacy maps, keeps snapshots without overwritin
     assert.equal(lib.status('u1').graph.model, 'm1');
 });
 
+/** A library whose map is laid down without a model: `put` stores one as a finished reading does. */
+function setupReadings(t) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-readings-'));
+    const { db, books } = openLibraryStore(dir);
+    t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    db.prepare('INSERT INTO books (id, user_id, data) VALUES (?, ?, ?)').run('b1', 'u', JSON.stringify({ id: 'b1', userId: 'u', title: 'Kitap', fileName: 'b1.pdf' }));
+    const lib = createLibraryWiki({ db, books, chatBooks: {} });
+    lib.put = (uid, created, title) => {
+        const groups = [{ title: 'Kavramlar', articles: [{ title, paragraphs: [{ text: title + ' anlatılır.', source: 'P1', quote: 'kanıt cümlesi' }] }] }];
+        const graph = JSON.stringify({
+            created, language: 'Türkçe', groups: [{ title: 'Tümü', books: [0] }], links: [],
+            topicIndex: [{ title: 'Ders', items: [{ title, bookId: 'b1', source: 'P1' }] }],
+            documents: [{ id: 'b1', title: 'Kitap', pdf: true, kind: 'nonfiction', notes: [], wikiGroups: groups, sourcePositions: { P1: { section: 0, length: 10, startChar: 0, totalChars: 10, ratio: 1 } } }]
+        });
+        db.prepare('INSERT OR REPLACE INTO library_maps VALUES (?, ?, ?)').run(uid, JSON.stringify({ status: 'ready' }), graph);
+        lib.listVersions(uid);
+        lib.ensureAtlasWikisSynced(uid);
+    };
+    return { db, lib, books };
+}
+
+test('a new reading leaves the wiki of the one before among the saved ones, and an earlier map leads to it', t => {
+    const { db, lib, books } = setupReadings(t);
+    const wiki = createWiki({ db, books });
+    const saved = () => wiki.list('u').map(({ id, earlier }) => id + (earlier ? ' (earlier)' : ''));
+    lib.put('u', 1000, 'Eski Konu'); lib.put('u', 1500, 'Eski Konu');
+    assert.deepEqual(saved(), ['unified:b1'], 'the same wiki in a newer map is no new reading');
+    lib.put('u', 2000, 'Yeni Konu');
+    assert.deepEqual(saved(), ['unified:b1', 'unified:b1@1500 (earlier)']);
+    const title = id => wiki.version('u', { id: 'b1' }, id).groups[0].articles[0].title;
+    assert.deepEqual([title('unified:b1'), title('unified:b1@1500')], ['Yeni Konu', 'Eski Konu']);
+
+    const [newest, before] = lib.listVersions('u');
+    const { graph } = lib.getVersion('u', before.id);
+    assert.equal(graph.documents[0].wikiId, 'unified:b1@1500');
+    assert.equal(graph.topicIndex[0].items[0].wikiRef.versionId, 'unified:b1@1500');
+    assert.equal(lib.getVersion('u', newest.id).graph.documents[0].wikiId, undefined);
+
+    lib.deleteVersion('u', newest.id);
+    assert.equal(title('unified:b1'), 'Eski Konu', 'the wiki goes back with the map');
+    assert.deepEqual(saved(), ['unified:b1', 'unified:b1@2000 (earlier)'], 'and the newer one is kept');
+});
+
 test('synthesis auto-detects nonfiction courses into doc.autoCourse without clobbering manual overrides or fiction', async () => {
     const { buildTopicIndex, synthesizeIncremental } = require('./src/services/ai/wiki/library-agent.service');
     const { buildSynthesisPrompt } = require('./src/services/ai/wiki/prompts');
@@ -2251,7 +2300,7 @@ test('synthesis auto-detects nonfiction courses into doc.autoCourse without clob
 });
 
 test('map search puts what is named so before what only speaks of it', async () => {
-    const { searchEntries } = await import('../reader-core/wiki-map-boards.js');
+    const { searchEntries } = await import('../reader-core/wiki-map-search.js');
     const entry = (id, title, keywords, links = 0, kind = 'note') => ({ id, title, keywords, kind, ownerBookIds: new Set([0]), links: new Map(Array.from({ length: links }, (_, i) => [100 + i, 'in'])) });
     const entries = [
         { ...entry(0, 'Fluffy Tales', '', 9, 'book') },
@@ -2266,4 +2315,41 @@ test('map search puts what is named so before what only speaks of it', async () 
     assert.deepEqual(ids('dog fluffy'), [4, 2], 'words in any order');
     assert.deepEqual(ids('imperius'), [5], 'a capital I is an i, not a Turkish ı');
     assert.equal(searchEntries(entries, 'fluffy').at(-1).named, false);
+});
+
+test('the strongest ties of the map leave no book alone and count neither themes nor ties within a book', async () => {
+    const { bookTies, strongestTies, strongestFirst } = await import('../reader-core/wiki-map-ties.js');
+    const entry = (id, kind, owners = []) => ({ id, kind, title: kind + id, links: new Map(), ownerBookIds: new Set(owners), relatedBookIds: new Set(owners) });
+    const link = (a, b, type = 'out') => { a.links.set(b.id, type); b.links.set(a.id, type === 'out' ? 'in' : type); };
+    const books = [0, 1, 2, 3].map(id => entry(id, 'book'));
+    const notes = [0, 0, 1, 1, 2].map((owner, i) => entry(4 + i, 'note', [owner])), theme = entry(9, 'theme');
+    link(books[0], books[1]); link(notes[0], notes[2]); link(notes[1], notes[3]);       // two ties between 0 and 1
+    link(notes[2], notes[4], 'shared'); link(notes[0], notes[1], 'local');              // one between 1 and 2
+    link(books[2], books[3]);                                                          // linked as a whole
+    for (const book of books) link(theme, book);
+    const entries = [...books, ...notes, theme], ties = bookTies(entries);
+    assert.deepEqual([...ties].sort(), [['0:1', 2], ['1:2', 1], ['2:3', 1]]);
+    assert.equal(bookTies(entries, { shared: false }).has('1:2'), false);
+    const strongest = strongestTies(ties, books);
+    assert.equal(strongest[0].key, '0:1');
+    for (const { id } of books) assert.ok(strongest.some(tie => tie.from === id || tie.to === id));
+    const edgeMeta = new Map([['0:8', { relation: 'explains' }]]);
+    const order = strongestFirst(books[0], [books[2], books[1], notes[0], notes[4]], { ties, edgeMeta, isBridge: () => false });
+    assert.deepEqual(order.map(n => n.id), [1, 2, 8, 4], 'the most tied book leads, a concept with a phrase comes before one without');
+});
+
+test('what a node is tied to gathers inside the stage, apart from each other and from the direction it comes from', async () => {
+    const { ringSlots, assignSlots } = await import('../reader-core/wiki-map-canvas.js');
+    for (const [width, height] of [[975, 627], [1500, 765], [319, 470]]) for (const count of [1, 2, 7, 25]) {
+        const { slots, center } = ringSlots(width, height, count);
+        assert.ok(slots.length >= Math.min(count, 7) && slots.length <= count);
+        if (width > 900) assert.equal(slots.length, count);
+        for (const [i, a] of slots.entries()) {
+            assert.ok(a.x > 40 && a.x < width - 40 && a.y > 20 && a.y < height - 60, 'on the stage');
+            for (const b of [center, ...slots.slice(i + 1)]) assert.ok(Math.abs(a.x - b.x) > 70 || Math.abs(a.y - b.y) > 36, `apart at ${width}, ${count}`);
+        }
+    }
+    const { slots } = ringSlots(975, 627, 8), angles = slots.map(slot => slot.angle);
+    assert.deepEqual(assignSlots([...angles].reverse(), slots).map(slot => slot.angle), [...angles].reverse());
+    assert.equal(new Set(assignSlots([0, null, null, 1, 2, 3, null, -2], slots)).size, 8, 'each has a place of its own');
 });

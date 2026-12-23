@@ -139,7 +139,7 @@ export function pdfSearchText(items) {
     return text.replace(/(\p{L})[-­]\n(?=\p{Ll})/gu, '$1');
 }
 
-export function excerpt(source, start, end) {
+function excerpt(source, start, end) {
     const clean = text => text.replace(/\s+/g, ' ');
     let before = clean(source.slice(Math.max(0, start - 90), start)).trimStart();
     let after = clean(source.slice(end, end + 140)).trimEnd();

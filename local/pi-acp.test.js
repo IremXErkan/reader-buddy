@@ -190,7 +190,7 @@ test('Pi AgentSession + registerProviderOnRuntime loops real book_search over lo
                 async prompt(params) {
                     seenPromptCount++;
                     // Verify prior ChatGPT context handoff AND system prompt spoiler rules reached ACP
-                    assert.match(seenSystemAppend, /SPOILER KORUMASI/);
+                    assert.match(seenSystemAppend, /SPOILER PROTECTION/);
                     assert.ok(params.prompt.some(b => /Prior turns in this chat/i.test(b.text) && /Onceki GPT yaniti/.test(b.text)));
 
                     // Verify permission gate blocks dangerous shell even during session
@@ -222,7 +222,7 @@ test('Pi AgentSession + registerProviderOnRuntime loops real book_search over lo
     const systemPrompt = piAiAdapter.buildStaticSystemPrompt({ spoilerMode: 'reading', hasWorkspaceMcp: false })
         + '\n\n'
         + piAiAdapter.buildTurnContextBlock({
-            catalog: { activeRef: 'B1', resolve: () => ({ access: { boundaryNote: 'Sayfa 50' } }), summaryList: () => [{ ref: 'B0', title: 'HP 1' }] },
+            catalog: { activeRef: 'B1', resolve: () => ({ access: { boundaryNote: 'page 50' } }), summaryList: () => [{ ref: 'B0', title: 'HP 1' }] },
             canonical: { id: 'b5', title: 'HP 5' },
             currentContext: { page: 50, section: '5. Bölüm' },
             summary: null
@@ -840,4 +840,54 @@ test('discoverModels single-flight probe isolates caller abort signals', async t
     const res2 = await p2;
     assert.equal(startCalls, 1, 'concurrent callers share a single probe');
     assert.deepEqual(res2.models.map(m => m.id), ['gemini-helium-low']);
+});
+
+test('a question that sees the whole library is thought about more deeply, where the account offers it', async t => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'reader-thinking-'));
+    t.after(() => fs.rm(dir, { recursive: true, force: true }));
+    for (const [offered, singleSession, expected] of [
+        [['low', 'high'], false, ['low', 'high', 'low']], [['low', 'high'], true, ['low', 'high', 'low']], [['low'], false, ['low', 'low', 'low']]
+    ]) {
+        const options = offered.map(level => ({ value: 'gemini-4-neon-' + level, name: level })), asked = [];
+        let current = 'gemini-4-neon-low', sessions = 0;
+        const clientFactory = () => {
+            const listeners = new Set();
+            const configOptions = () => [{ id: 'model', category: 'model', currentValue: current, options }];
+            return {
+                isAlive: true, async start() {}, setPermissionHandler() {},
+                onSessionUpdate(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+                async newSession() { current = 'gemini-4-neon-low'; return { sessionId: 's' + ++sessions, configOptions: configOptions() }; },
+                async setConfigOption(_sid, _cid, value) { current = value; return { configOptions: configOptions() }; },
+                async setModel(_sid, value) { current = value; },
+                async prompt({ sessionId }) {
+                    asked.push(current.split('-').at(-1));
+                    for (const fn of listeners) fn({ sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { text: 'Tamam.' } } });
+                    return { stopReason: 'end_turn' };
+                },
+                cancel() {}, async closeSession() {}, async stop() { this.isAlive = false; }
+            };
+        };
+        piAcp.invalidateModelCache(dir);
+        const runner = piAiAdapter.createPromptRunner('gemini', dir, {
+            model: 'gemini-4-neon-low', singleSession, clientFactory,
+            async prepareRuntime({ piHome, cwd }) {
+                const { agentPkg, aiPkg, Type } = await piAiAdapter.loadPi();
+                const runtime = await agentPkg.ModelRuntime.create({
+                    authPath: path.join(piHome, 'auth.json'), modelsPath: path.join(piHome, 'models.json'), modelsStorePath: path.join(piHome, 'models-store.json'),
+                    refreshOnCreate: false, allowModelNetwork: false
+                });
+                const acpHandle = piAcp.registerProviderOnRuntime(runtime, aiPkg, { piHome, cwd, clientFactory });
+                return {
+                    agentPkg, aiPkg, Type, runtime, modelObj: runtime.getModel('antigravity', 'gemini-4-neon'), acpHandle,
+                    chosen: { id: 'gemini-4-neon-low', modelId: 'gemini-4-neon', thinkingLevel: 'low' }, runtimeProviderId: 'antigravity',
+                    resolveProviderTarget: async () => 'antigravity', resetSession: () => acpHandle.resetSession(), cleanup: () => acpHandle.shutdown()
+                };
+            }
+        });
+        await runner.run({ prompt: 'Bir parça' });
+        await runner.run({ prompt: 'Bütün kütüphane', thinking: 'high' });
+        await runner.run({ prompt: 'Bir parça daha' });
+        await runner.dispose();
+        assert.deepEqual(asked, expected);
+    }
 });

@@ -2809,5 +2809,31 @@ for (const mode of ['local', 'vps']) {
             }
         });
 
+        // The isolated VPS runs without AI, so it has no wiki to open.
+        if (mode === 'local') await t.test('the library map is drawn as soon as it opens, before anything on it is pressed', async () => {
+            const map = await context.newPage();
+            try {
+                const note = (title, page) => ({ title, text: title, quote: title, source: 'P' + page });
+                const documents = ['One', 'Two'].map((title, i) => ({
+                    id: 'book_map_' + i, title, pdf: true, kind: 'nonfiction', processed: 9, total: 9, links: [],
+                    notes: [note('Shared idea', 1), note(title + ' alone', 2)]
+                }));
+                const graph = {
+                    created: 1, documents, groups: [{ title: 'Course', books: [0, 1] }], themes: [], series: [],
+                    links: [{ from: { book: 0, note: 0 }, to: { book: 1, note: 0 }, relation: 'extends', reason: 'Goes on' }]
+                };
+                await map.setRequestInterception(true);
+                map.on('request', request => (/\/api\/ai\/library\/status$/.test(new URL(request.url()).pathname)
+                    ? request.respond({ contentType: 'application/json', body: JSON.stringify({ graph, state: { status: 'ready', targets: [], progress: { completed: 2 } } }) })
+                    : request.continue()));
+                await map.setViewport({ width: 1400, height: 960 });
+                await map.goto(`${base}/wiki?library`, { waitUntil: 'domcontentloaded' });
+                await map.waitForFunction(() => !document.getElementById('wiki-map').hidden
+                    && document.getElementById('wiki-tally').textContent.trim(), { timeout: 15000 });
+            } finally {
+                await map.close();
+            }
+        });
+
     });
 }

@@ -767,12 +767,12 @@ function buildRefsAndInventory(documents) {
             if (n?.exercise) return [];
             const id = 'B' + i + 'N' + j;
             refs.set(id, { book: i, note: j });
-            return [{ id, title: n.title, ...(n.kind ? { kind: n.kind } : {}), evidence: n.quote }];
+            return [{ id, title: n.title, ...(n.kind ? { kind: n.kind } : {}), summary: n.text || n.quote }];
         });
         const wikiConcepts = (doc.duplicateOf ? [] : (doc.wikiEntries || [])).slice(0, 64).map((w, j) => {
             const id = 'B' + i + 'W' + j;
             refs.set(id, wikiReference(i, w));
-            return { id, title: w.title, kind: 'wiki', category: w.category || undefined, evidence: w.quote || w.excerpt || w.title };
+            return { id, title: w.title, kind: 'wiki', category: w.category || undefined, summary: w.excerpt || w.quote || w.title };
         });
         const docThemes = list(doc.themes).slice(0, 32).map(t => clean(t.title)).filter(Boolean);
         const docTopics = doc.kind === 'nonfiction' ? list(doc.topics).slice(0, 20).map(t => clean(t.title)).filter(Boolean) : [];
@@ -1129,7 +1129,7 @@ async function synthesizeBaseIncremental({ prevGraph, documents, contentChangedI
         id: inventory[i].id,
         title: inventory[i].title,
         group: groupTitleFor(i),
-        concepts: inventory[i].concepts.map(c => ({ id: c.id, title: c.title, ...(c.kind ? { kind: c.kind } : {}) }))
+        concepts: inventory[i].concepts.map(({ id, title, kind, summary }) => ({ id, title, ...(kind ? { kind } : {}), summary }))
     }));
 
     const payload = {

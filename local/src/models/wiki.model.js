@@ -1,6 +1,13 @@
 'use strict';
 // SQLite model for per-user saved book/series wikis (`reader_wikis` table).
 
+/** The wiki the map's reading wrote stands under one name, and the readings before it stay under theirs. */
+const readingScope = bookId => 'unified:' + bookId;
+const earlierScope = (bookId, created) => `${readingScope(bookId)}@${created}`;
+const isEarlier = scope => /^unified:.+@\d+$/u.test(scope);
+// Whoever looks for the wiki of a book takes the first one: a replaced reading never goes before one that holds.
+const REPLACED_LAST = "scope GLOB 'unified:*@[0-9]*'";
+
 function createWikiModel(db) {
     db.exec(`CREATE TABLE IF NOT EXISTS reader_wikis (
         uid TEXT NOT NULL,
@@ -23,9 +30,9 @@ function createWikiModel(db) {
                json_extract(data, '$.fromAtlas') AS fromAtlas
         FROM reader_wikis
         WHERE uid = ?
-        ORDER BY created DESC, rowid DESC
+        ORDER BY ${REPLACED_LAST}, created DESC, rowid DESC
     `);
-    const stmtAllData = db.prepare('SELECT book_id AS bookId, scope AS id, data FROM reader_wikis WHERE uid = ? ORDER BY rowid DESC');
+    const stmtAllData = db.prepare('SELECT book_id AS bookId, scope AS id, data FROM reader_wikis WHERE uid = ? ORDER BY ' + REPLACED_LAST + ', rowid DESC');
     const stmtFindByLookup = db.prepare(`
         SELECT scope AS id, book_id AS bookId, data FROM reader_wikis
         WHERE uid = ? AND json_extract(data, '$.lookup') = ?
@@ -49,4 +56,4 @@ function createWikiModel(db) {
     };
 }
 
-module.exports = { createWikiModel };
+module.exports = { createWikiModel, readingScope, earlierScope, isEarlier };

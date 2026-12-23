@@ -221,22 +221,22 @@ function createAiBooks({ books, pdfText, pdfPathFor, archivePathFor, textLayers 
         let maxSection = Infinity;
         let activeEndSnippet = '';
         let activeRatio = 1;
-        let boundaryNote = 'Tam metin';
+        let boundaryNote = 'full text';
 
         if (spoilerMode === 'reading') {
             if (later) {
-                boundaryNote = 'Sonraki cilt (spoiler koruması)';
+                boundaryNote = 'later volume (spoiler protection)';
             } else if (book.finishedAt) {
-                boundaryNote = 'Okundu (tam metin)';
+                boundaryNote = 'read (full text)';
             } else if (sameNumberedSeries && mySeries.volume < activeSeries.volume) {
-                boundaryNote = 'Önceki cilt (tam metin)';
+                boundaryNote = 'earlier volume (full text)';
             } else if (isCurrent) {
                 const pos = book.readerPosition;
                 if (isPdf(book)) {
                     const livePage = Number(currentContext?.page) || 0;
                     const savedPage = Number(pos?.globalPage ?? book.pageIndex) || 0;
                     maxPage = Math.max(1, livePage, savedPage);
-                    boundaryNote = `Sayfa ${maxPage} sonuna kadar`;
+                    boundaryNote = `up to the end of page ${maxPage}`;
                 } else if (isEpub(book)) {
                     const liveCh = Number.isSafeInteger(currentContext?.chapterIndex) ? currentContext.chapterIndex : -1;
                     const savedCh = Number.isSafeInteger(pos?.chapterIndex) ? pos.chapterIndex : (Number.isSafeInteger(book.chapterIndex) ? book.chapterIndex : -1);
@@ -247,14 +247,14 @@ function createAiBooks({ books, pdfText, pdfPathFor, archivePathFor, textLayers 
                     } else if (pos?.scrollRatio != null) {
                         activeRatio = Math.max(0.05, Math.min(1, Number(pos.scrollRatio) + 0.12));
                     }
-                    boundaryNote = `Bölüm ${maxSection + 1} konumuna kadar`;
+                    boundaryNote = `up to the place read in section ${maxSection + 1}`;
                 } else {
                     maxSection = 0;
                     activeEndSnippet = clean(currentContext?.chapterEndSnippet || '');
                     activeRatio = Number.isFinite(currentContext?.chapterRatio)
                         ? Math.max(0.05, Math.min(1, currentContext.chapterRatio))
                         : (book.readerPosition?.scrollRatio != null ? Math.max(0.1, Math.min(1, Number(book.readerPosition.scrollRatio) + 0.12)) : 1);
-                    boundaryNote = 'Okunan konuma kadar';
+                    boundaryNote = 'up to the place read';
                 }
             } else {
                 const progress = Number(book.progress) || 0;
@@ -262,11 +262,11 @@ function createAiBooks({ books, pdfText, pdfPathFor, archivePathFor, textLayers 
                 if ((closed || progress > 5) && progress < 95 && pos) {
                     if (isPdf(book)) {
                         maxPage = Math.max(1, Number(pos.globalPage ?? book.pageIndex) || 1);
-                        boundaryNote = `Sayfa ${maxPage} sonuna kadar (%${Math.round(progress)})`;
+                        boundaryNote = `up to the end of page ${maxPage} (%${Math.round(progress)})`;
                     } else if (isEpub(book) && Number.isSafeInteger(pos.chapterIndex)) {
                         maxSection = Math.max(0, pos.chapterIndex);
                         if (pos.scrollRatio != null) activeRatio = Math.max(0.05, Math.min(1, Number(pos.scrollRatio) + 0.12));
-                        boundaryNote = `Bölüm ${maxSection + 1} konumuna kadar (%${Math.round(progress)})`;
+                        boundaryNote = `up to the place read in section ${maxSection + 1} (%${Math.round(progress)})`;
                     }
                 }
             }
@@ -563,7 +563,7 @@ function createAiBooks({ books, pdfText, pdfPathFor, archivePathFor, textLayers 
             const pastBoundary = isSectionBeyondBoundary(loaded, section, entry.access, sliceFrom + piece.length);
             if (pastBoundary) beyondBoundary = true;
             if (piece) {
-                const tag = pastBoundary ? ' · OKUMA SINIRI DIŞI' : '';
+                const tag = pastBoundary ? ' · BEYOND READING POSITION' : '';
                 chunks.push(`[${section.title}${tag}]\n${piece}`);
                 sources.push({
                     bookId: entry.id,

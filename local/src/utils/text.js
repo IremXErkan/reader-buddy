@@ -219,7 +219,7 @@ function stripWikiMarkup(text) {
 function stripInternalWrappers(text) {
     let out = String(text || '');
     out = out.replace(/<(reader_context|character_profile|story_now)>[\s\S]*?<\/\1>/giu, '');
-    out = out.replace(/^\s*\[(?:Açık Pasaj|Kullanıcı Sorusu|Güncel Okuma Konumu)[^\]]*\]\s*/gmiu, '');
+    out = out.replace(/^\s*\[(?:Open passage|Reader's question|Reading position|Açık Pasaj|Kullanıcı Sorusu|Güncel Okuma Konumu)[^\]]*\]\s*/gmiu, '');
     return out.trim();
 }
 

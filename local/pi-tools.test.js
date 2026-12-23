@@ -148,7 +148,7 @@ test('workspace tools allow full-book grep/read with boundary flags and block pa
     const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]));
     const grepRes = await byName.bash.execute('1', { command: 'grep -rn "Mars colony" books' });
     assert.match(grepRes.content[0].text, /Mars colony/);
-    assert.match(grepRes.content[0].text, /OKUMA SINIRI DIŞI/);
+    assert.match(grepRes.content[0].text, /BEYOND READING POSITION/);
     assert.equal(sources.at(-1).sectionIndex, 2);
     assert.equal(sources.at(-1).beyondBoundary, true);
 
@@ -165,19 +165,19 @@ test('workspace tools allow full-book grep/read with boundary flags and block pa
         includeCatalog: true
     });
     const promptText = staticPrompt + '\n\n' + turnCtx.text;
-    assert.match(promptText, /KULLANICININ GÜNCEL OKUMA KONUMU/);
-    assert.match(promptText, /Sayfa 5/);
-    assert.match(promptText, /SPOILER KORUMASI/);
-    assert.match(promptText, /HARD BLOCK YOK/);
-    assert.match(promptText, /KURGU DIŞI ESERLERDE/);
-    assert.match(promptText, /açıkça spoiler izni verirse/i);
+    assert.match(promptText, /CURRENT READING POSITION/);
+    assert.match(promptText, /page 5/);
+    assert.match(promptText, /SPOILER PROTECTION/);
+    assert.match(promptText, /NOT A HARD BLOCK/);
+    assert.match(promptText, /IN NONFICTION/);
+    assert.match(promptText, /openly allows spoilers/);
     assert.match(promptText, /web_search/);
     assert.match(promptText, /mcp/i);
 
     const staticA = aiPi.buildStaticSystemPrompt({ spoilerMode: 'reading', hasWorkspaceMcp: true });
     const staticB = aiPi.buildStaticSystemPrompt({ spoilerMode: 'reading', hasWorkspaceMcp: true });
     assert.equal(staticA, staticB);
-    assert.doesNotMatch(staticA, /Sayfa 5|Chapter 1|Önceki tur özeti/);
+    assert.doesNotMatch(staticA, /page 5|Chapter 1|Önceki tur özeti/);
     const staticFull = aiPi.buildStaticSystemPrompt({ spoilerMode: 'full', hasWorkspaceMcp: true });
     assert.notEqual(staticA, staticFull);
 });
@@ -206,7 +206,7 @@ test('series lookup covers later catalog pages and a missing volume never falls 
     assert.equal(last.nextOffset, null);
     assert.deepEqual(last.books.map(b => b.volume).sort((a, b) => a - b), [6, 7, 50]);
     for (const book of ['Example, Vol. 5', 'B999']) {
-        assert.match(await use('book_search', { book, query: 'olay' }), /bulunamadı/);
+        assert.match(await use('book_search', { book, query: 'olay' }), /No such book/);
     }
     assert.deepEqual(booksRead, []);
     await use('book_search', { book: last.books.find(b => b.volume === 6).ref, query: 'olay' });

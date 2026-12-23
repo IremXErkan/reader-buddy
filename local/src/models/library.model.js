@@ -34,6 +34,7 @@ function createLibraryModel(db) {
     const stmtListVersions = db.prepare('SELECT id, created, meta FROM library_map_versions WHERE uid = ? ORDER BY created DESC, id DESC');
     const stmtGetVersion = db.prepare('SELECT id, created, meta, graph FROM library_map_versions WHERE uid = ? AND id = ?');
     const stmtSaveVersion = db.prepare('INSERT OR IGNORE INTO library_map_versions (uid, id, created, meta, graph) VALUES (?, ?, ?, ?, ?)');
+    const stmtAmendVersion = db.prepare('UPDATE library_map_versions SET graph = ? WHERE uid = ? AND created = ?');
     const stmtDeleteVersion = db.prepare('DELETE FROM library_map_versions WHERE uid = ? AND id = ?');
     const stmtDeleteVersions = db.prepare('DELETE FROM library_map_versions WHERE uid = ?');
     const stmtGetNote = db.prepare('SELECT data FROM library_notes WHERE uid = ? AND book_id = ? AND digest = ?');
@@ -48,6 +49,7 @@ function createLibraryModel(db) {
         listVersions: uid => stmtListVersions.all(uid),
         getVersion: (uid, id) => stmtGetVersion.get(uid, id) || null,
         saveVersion: (uid, { id, created, metaJson, graphJson }) => stmtSaveVersion.run(uid, id, created, metaJson, graphJson),
+        amendVersion: (uid, created, graphJson) => stmtAmendVersion.run(graphJson, uid, created),
         deleteVersion: (uid, id) => stmtDeleteVersion.run(uid, id).changes > 0,
         forgetVersions: uid => stmtDeleteVersions.run(uid),
         getNote: (uid, bookId, digest) => stmtGetNote.get(uid, bookId, digest)?.data || null,

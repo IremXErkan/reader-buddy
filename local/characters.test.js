@@ -282,8 +282,8 @@ test('a character chat keeps its character and passes the profile to the model',
     await assert.rejects(turn({ characterId: 'someone-else' }), { statusCode: 404 });
 
     const role = buildStaticSystemPrompt({ characterName: 'Harry Potter', hasVault: true, hasWorkspaceMcp: true });
-    assert.ok(role.includes('"Harry Potter"') && role.includes('HİKÂYE NEREDE DURUYOR') && !role.includes('biçiminde atıf yap'));
-    assert.ok(!/web_search|vault_search|`grep`|mcp__|spoiler verebilirsin/.test(role), 'it names no tool a character does not have');
+    assert.ok(role.includes('"Harry Potter"') && role.includes('WHERE THE STORY STANDS') && !role.includes('Cite the ids'));
+    assert.ok(!/web_search|vault_search|`grep`|mcp__|SPOILERS ALLOWED/.test(role), 'it names no tool a character does not have');
     assert.ok(/web_search/.test(buildStaticSystemPrompt({ characterName: 'Harry Potter', spoilerMode: 'full' })));
     assert.ok(!buildStaticSystemPrompt().includes('character_profile'));
 });
@@ -321,7 +321,7 @@ test('a character cannot look past the reading position, whatever is asked', asy
     for (const seen of ['ilk kitapta yenilir', 'Quirrell anılır', 'Quirrell burada geçer']) assert.ok(everything.includes(seen), seen);
     for (const hidden of ['gizli sonu', 'son bölümde', 'üçüncü ciltte', 'oyunda', 'Prisoner', 'Cursed']) assert.ok(!everything.includes(hidden), hidden);
     const catalog = await chatBooks.buildCatalog('reader', { activeBookId: 'hp2', knownBooks: new Set(['hp2']) });
-    assert.match(storyNow(catalog), /bölüm 2 konumuna kadar/);
+    assert.match(storyNow(catalog), /up to the place read in section 2/);
     assert.equal(storyNow(await chatBooks.buildCatalog('reader', { activeBookId: 'hp2' })), null);
     assert.ok((await (await toolsFor(null)).book_read({ from: 3 })).includes('son bölümde'), 'the assistant still sees the whole book');
 });

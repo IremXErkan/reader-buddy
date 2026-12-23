@@ -794,9 +794,23 @@ function arcTitleCase(word) {
 // Uses authored LLM `themes` when present, and falls back to general IDF-weighted
 // storyline clustering over cross-book `links` for legacy maps without themes.
 export function buildStoryArcLanes({ entries = [], links = [], themes = [], resolveLinkNodeId = null } = {}) {
-    const books = entries
-        .filter(e => e && e.kind === 'book')
-        .sort((a, b) => (Number.isFinite(a.order) ? a.order : 9999) - (Number.isFinite(b.order) ? b.order : 9999) || a.id - b.id);
+    // The volumes of a series stand side by side, the series of one subject after each other, a book of no series after them.
+    const unsorted = entries.filter(e => e && e.kind === 'book'), series = new Map();
+    for (const { id, category, seriesName, order } of unsorted) {
+        if (!seriesName || !Number.isFinite(order)) continue;
+        const known = series.get(seriesName) || { category, id };
+        series.set(seriesName, { category: Math.min(known.category, category), id: Math.min(known.id, id) });
+    }
+    const placeOf = book => {
+        const own = Number.isFinite(book.order) && series.get(book.seriesName);
+        return own ? [own.category, 0, own.id, book.order, book.id]
+            : [book.category, 1, Number.isFinite(book.order) ? book.order : Infinity, 0, book.id];
+    };
+    const places = new Map(unsorted.map(book => [book, placeOf(book)]));
+    const books = unsorted.sort((a, b) => {
+        const x = places.get(a), y = places.get(b), i = x.findIndex((value, k) => value !== y[k]);
+        return i < 0 ? 0 : x[i] - y[i];
+    });
     if (books.length < 2) return { columns: books, lanes: [], authored: false };
 
     // A series shares its first words; in a library of several, each category has its own.
@@ -804,7 +818,8 @@ export function buildStoryArcLanes({ entries = [], links = [], themes = [], reso
     const columns = books.map((book, col) => ({
         col,
         book,
-        order: Number.isFinite(book.order) ? book.order : (col + 1),
+        // Among numbered volumes a book of no series has no number.
+        order: Number.isFinite(book.order) ? book.order : series.size ? null : col + 1,
         shortTitle: shortBookColumnTitle(book.title, prefixes.get(book.category)),
         fullTitle: book.title
     }));
@@ -1044,7 +1059,8 @@ export function buildStoryArcLanes({ entries = [], links = [], themes = [], reso
     }
 
     const lanes = [...authoredLanes, ...autoLanes]
-        .sort((a, b) => Number(b.authored) - Number(a.authored) || b.bookCount - a.bookCount || b.stops.length - a.stops.length || a.stops[0].col - b.stops[0].col);
+        .sort((a, b) => Number(b.authored) - Number(a.authored) || b.bookCount - a.bookCount || b.stops.length - a.stops.length || a.stops[0].col - b.stops[0].col)
+        .map((lane, idx) => ({ ...lane, colorIndex: idx }));
 
     return { columns, lanes, authored: authoredLanes.length > 0 };
 }
@@ -1494,12 +1510,13 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
         return row;
     }
 
-    function renderTopicIndex(graphForIndex, allowedBookIds, wikiEntries) {
+    const openTopicGroups = new Set();
+    /** Every course of the library, whichever context map is chosen: a map of novels has no topics of its own. */
+    function renderTopicIndex(graphForIndex, wikiEntries) {
         if (!topicIndexBox || !topicIndexList) return;
         topicIndexList.replaceChildren();
         const rawGroups = Array.isArray(graphForIndex?.topicIndex) ? graphForIndex.topicIndex : [];
         if (!rawGroups.length) { topicIndexBox.hidden = true; return; }
-        const allowSet = allowedBookIds ? new Set(allowedBookIds) : null;
         const bookTitleById = new Map((graphForIndex.documents || []).map(d => [d.id, d.title]));
         const wikiLookup = new Map();
         for (const w of (wikiEntries || [])) {
@@ -1510,14 +1527,17 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
             }
         }
         const filtered = rawGroups.map(g => {
-            const gItems = (Array.isArray(g?.items) ? g.items : []).filter(it => it?.title && (!allowSet || !it.bookId || allowSet.has(it.bookId)));
+            const gItems = (Array.isArray(g?.items) ? g.items : []).filter(it => it?.title);
             return gItems.length ? { ...g, items: gItems } : null;
         }).filter(Boolean);
         if (!filtered.length) { topicIndexBox.hidden = true; return; }
         const ordered = [...filtered.filter(g => !g.isGeneral), ...filtered.filter(g => g.isGeneral)];
         for (const g of ordered) {
-            const wrap = node('div', '', 'wiki-topic-group' + (g.isGeneral ? ' is-general' : ''));
-            const head = node('div', '', 'wiki-topic-head');
+            const wrap = node('details', '', 'wiki-topic-group' + (g.isGeneral ? ' is-general' : ''));
+            const groupKey = g.isGeneral ? '' : g.title;
+            wrap.open = openTopicGroups.has(groupKey);
+            wrap.ontoggle = () => openTopicGroups[wrap.open ? 'add' : 'delete'](groupKey);
+            const head = node('summary', '', 'wiki-topic-head');
             head.append(node('h4', g.isGeneral ? t('atlas.generalTopics') : g.title || t('atlas.course')), node('small', t('atlas.headingCount', { count: g.items.length })));
             const listEl = node(g.isGeneral ? 'ul' : 'ol', '', 'wiki-topic-items');
             const showBookName = g.isGeneral || (new Set(g.items.map(it => it.bookId).filter(Boolean)).size > 1);
@@ -1827,10 +1847,7 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
         const links = hasGraph ? (activeGraph.links || []) : [];
         const themes = hasGraph ? (activeGraph.themes || []) : [];
         const crossMapLinks = hasGraph ? computeCrossMapLinks(viewGraph, contextMaps, activeContextMapId) : [];
-        const topicAllowedIds = (hasGraph && activeContextMapId && activeContextMapId !== 'all')
-            ? documents.map(d => d.id)
-            : null;
-        renderTopicIndex(hasGraph ? viewGraph : null, topicAllowedIds, allWikiEntries);
+        renderTopicIndex(hasGraph ? viewGraph : null, allWikiEntries);
 
         if (visualPanel) {
             visualPanel.hidden = !hasGraph;
@@ -1944,7 +1961,7 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
             if (!doc) return null;
             const dedicated = allWikiEntries.find(w => (w.bookIds || [w.bookId]).includes(doc.id));
             if (dedicated?.wikiId) return { bookId: dedicated.wikiOwnerBookId || doc.id, versionId: dedicated.wikiId, articleTitle: targetTitle };
-            return { bookId: doc.id, versionId: (doc.wikiGroups?.length ? 'unified:' : 'atlas:') + doc.id, articleTitle: targetTitle };
+            return { bookId: doc.id, versionId: doc.wikiId || (doc.wikiGroups?.length ? 'unified:' : 'atlas:') + doc.id, articleTitle: targetTitle };
         }
 
         function renderFlowStep({ bookTitle, placeLabel, relation, explanation, onFocusNode, onOpenStepWiki }) {
@@ -2020,7 +2037,10 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
         function select(entry, focus, noteIndex) {
             if (!entry) return;
             picked = { id: entry.id, noteIndex, focused: !!focus };
-            if (focus) map?.select(entry);
+            if (focus) {
+                map?.select(entry);
+                result.classList.add('is-looking');
+            }
             article.replaceChildren();
             const back = button('↑ ' + t('atlas.backToMap'), () => el('map').scrollIntoView({ block: 'center' }));
             back.className = 'wiki-back';
@@ -2291,13 +2311,12 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
             const bookJumpEl = renderCrossMapSection(bookJumps);
             if (bookJumpEl) article.append(node('h4', t('atlas.otherMaps')), bookJumpEl);
             let target = article;
-            let conceptHeadingShown = false;
-            for (const [i, note] of (doc.notes || []).entries()) {
-                if (note?.exercise) continue;
-                if (!conceptHeadingShown) {
-                    article.append(node('h4', t('atlas.concepts')));
-                    conceptHeadingShown = true;
-                }
+            // A novel's cards open one by one from the map; read in a row they only repeat its wiki.
+            const cards = [...(doc.notes || []).entries()].filter(([i, note]) => !note?.exercise && (doc.kind !== 'fiction' || i === noteIndex));
+            const cardList = node('details', '', 'atlas-cards');
+            cardList.append(node('summary', `${t('atlas.concepts')} (${cards.length})`));
+            if (cards.length) article.append(cardList);
+            for (const [i, note] of cards) {
                 const item = node('section', '', 'atlas-note');
                 const heading = node('h5', note.title);
                 const conceptNodeId = noteNodeIdByKey.get(`${id}:${i}`);
@@ -2310,8 +2329,8 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
                     proof.append(button(t('atlas.pickConcept') + ' →', () => select(entries[conceptNodeId], true)));
                 }
                 item.append(proof);
-                article.append(item);
-                if (i === noteIndex) target = item;
+                cardList.append(item);
+                if (i === noteIndex) { target = item; cardList.open = true; }
             }
             if (focus) {
                 article.focus({ preventScroll: true });
@@ -2320,7 +2339,14 @@ export function createLibraryMap({ markRead, send, connect, download, el, node, 
         }
 
         const storyArcs = buildStoryArcLanes({ entries, links, themes, resolveLinkNodeId });
-        map = mountWikiMap(mapGroups, entries, entry => select(entry, true), { storyArcs, edgeMeta });
+        // The text of the entry looked at on the map stands right below it, before the index of topics.
+        const onLook = entry => {
+            result.classList.toggle('is-looking', !!entry);
+            if (entry) select(entry, false);
+            if (picked) picked.focused = !!entry;
+        };
+        result.classList.remove('is-looking');
+        map = mountWikiMap(mapGroups, entries, entry => select(entry, true), { storyArcs, edgeMeta, onLook });
         if (stay && entries[stay.id]) {
             if (stay.focused) map.select(entries[stay.id]);
             select(entries[stay.id], false, stay.noteIndex);

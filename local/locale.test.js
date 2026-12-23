@@ -20,13 +20,13 @@ test('each request is answered in its own language, also after it waits', async 
 test('the assistant and a character answer in the chosen language', () => {
     for (const characterName of [null, 'Harry']) {
         const turkish = buildStaticSystemPrompt({ characterName });
-        assert.match(turkish, /Türkçe/);
-        assert.doesNotMatch(turkish, /İngilizce|YANIT DİLİ/);
+        assert.match(turkish, /ANSWER LANGUAGE: .*Turkish/);
+        assert.doesNotMatch(turkish, /Answer in English/);
         const english = buildStaticSystemPrompt({ characterName, language: 'en' });
-        assert.doesNotMatch(english, /Türkçe/);
-        assert.match(english, /YANIT DİLİ: .*İngilizce/);
+        assert.doesNotMatch(english, /Turkish/);
+        assert.match(english, /ANSWER LANGUAGE: .*English/);
     }
-    assert.match(buildStatelessPrompt({ mode: 'chat', question: 'Who?' }, null, 'en'), /İngilizce ve doğrudan yanıt ver/);
+    assert.match(buildStatelessPrompt({ mode: 'chat', question: 'Who?' }, null, 'en'), /Answer in English/);
 });
 
 test('a text kept for later is worded for whoever reads it', () => {

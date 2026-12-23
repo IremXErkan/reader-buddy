@@ -348,6 +348,15 @@ test('buildLibraryMapEntries assigns chronological reading order (1..N) to serie
     assert.equal(entries[1].order, 4); // Cursed Child (sequel at end)
 });
 
+test('the lanes keep the volumes of a series side by side in a library of several series', () => {
+    const book = (id, title, category, seriesName, order) => ({ id, bookIndex: id, kind: 'book', title, category, ...(seriesName ? { seriesName, order } : {}) });
+    const { columns } = buildStoryArcLanes({ entries: [
+        book(0, 'Ring 2', 1, 'Ring', 2), book(1, 'Loose', 0), book(2, 'Kernel 1', 0, 'Kernel', 1),
+        book(3, 'Ring 1', 1, 'Ring', 1), book(4, 'Kernel 2', 0, 'Kernel', 2), book(5, 'Ring 3', 2, 'Ring', 3), book(6, 'Other', 2)
+    ] });
+    assert.deepEqual(columns.map(c => c.fullTitle), ['Kernel 1', 'Kernel 2', 'Loose', 'Ring 1', 'Ring 2', 'Ring 3', 'Other']);
+});
+
 test('buildStoryArcLanes orders columns chronologically, uses authored themes, and IDF-clusters legacy links', () => {
     assert.equal(shortBookColumnTitle("Harry Potter 1 - Harry Potter and the Sorcerer's Stone", 'Harry Potter'), "Sorcerer's Stone");
     assert.equal(shortBookColumnTitle('Harry Potter and the Cursed Child', 'Harry Potter'), 'Cursed Child');

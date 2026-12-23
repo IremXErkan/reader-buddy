@@ -261,14 +261,14 @@ function createWebTools({ Type, getContext, fetchFn, lookupFn }) {
         description: 'Search the public web when external context or verification is useful. Results are external sources, not book evidence.',
         promptSnippet: 'Search the public web for external context',
         parameters: Type.Object({
-            query: Type.String({ description: 'Arama sorgusu' }),
-            limit: Type.Optional(Type.Number({ description: 'Maksimum sonuç sayısı (1-10)' }))
+            query: Type.String({ description: 'Search query' }),
+            limit: Type.Optional(Type.Number({ description: 'Most results (1-10)' }))
         }),
         async execute(_id, params) {
             const ctx = getContext();
             ctx?.signal?.throwIfAborted();
             const query = String(params?.query || '').trim();
-            if (!query) return { content: [{ type: 'text', text: 'Arama sorgusu boş.' }], details: {} };
+            if (!query) return { content: [{ type: 'text', text: 'The search query is empty.' }], details: {} };
             ctx?.emit?.({ status: t('server.searchingWeb', { query }) });
             const res = await webSearch(query, { limit: params?.limit, signal: ctx?.signal, fetchFn, lookupFn });
             return {
@@ -282,14 +282,14 @@ function createWebTools({ Type, getContext, fetchFn, lookupFn }) {
         description: 'Read a public HTTP/HTTPS page. Local/private network destinations are rejected. Web content is not book evidence.',
         promptSnippet: 'Read a public web page',
         parameters: Type.Object({
-            url: Type.String({ description: 'Okunacak genel http/https URL adresi' }),
-            maxChars: Type.Optional(Type.Number({ description: 'Karakter sınırı (varsayılan 12000)' }))
+            url: Type.String({ description: 'Public http/https URL to read' }),
+            maxChars: Type.Optional(Type.Number({ description: 'Character limit (default 12000)' }))
         }),
         async execute(_id, params) {
             const ctx = getContext();
             ctx?.signal?.throwIfAborted();
             const url = String(params?.url || '').trim();
-            if (!url) return { content: [{ type: 'text', text: 'URL boş.' }], details: {} };
+            if (!url) return { content: [{ type: 'text', text: 'The URL is empty.' }], details: {} };
             ctx?.emit?.({ status: t('server.readingUrl', { url: url.slice(0, 48) }) });
             const res = await webFetch(url, { maxChars: params?.maxChars, signal: ctx?.signal, fetchFn, lookupFn });
             return {

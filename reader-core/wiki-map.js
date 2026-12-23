@@ -1,11 +1,8 @@
 import { live, t } from '../frontend/src/i18n/index.js';
 import { percent } from './wiki-page.js';
-import { bookTies, focusBoard, holdsWords, pairBoard, resultBoard, searchEntries, tiesBetween, tiesByBook } from './wiki-map-boards.js';
-
-/** More nodes than these are not drawn at once: their names would cover each other. */
-const MOST_DRAWN = 24;
-/** So many results a search lists. */
-const MOST_LISTED = 60;
+import { mountNetwork } from './wiki-map-canvas.js';
+import { holdsWords, searchEntries } from './wiki-map-search.js';
+import { bookTies, pairKey, strongestFirst, strongestTies } from './wiki-map-ties.js';
 
 const el = id => document.getElementById('wiki-' + id);
 
@@ -57,6 +54,54 @@ export function isCrossBookBridge(entry) {
         return [...entry.links].some(([id, type]) => type !== 'local' && !entry.ownerBookIds.has(id));
     }
     return [...entry.links.values()].some(type => type !== 'local') && entry.links.size > 1;
+}
+
+// Return the focused node and its ordered neighborhood for the Library Atlas.
+// Focusing a concept node surfaces every book covering that concept or its linked
+// peers alongside the linked concepts themselves so shared-topic books stay selectable.
+// Focusing a book defaults to cross-book bridge concepts (unless includeLocalNotes is true
+// or the book has no cross-book links yet) so the focused view immediately reveals WHY
+// this book connects to other books rather than a noisy radial dandelion of chapter notes.
+export function expandedAtlasNeighborhood(expanded, entries, { includeLocalNotes = true } = {}) {
+    if (!expanded) return [];
+    const included = new Set([expanded.id]);
+    const neighbors = [];
+    const push = entry => {
+        if (!entry || included.has(entry.id)) return;
+        included.add(entry.id);
+        neighbors.push(entry);
+    };
+    if (expanded.kind === 'note' || expanded.kind === 'wiki' || expanded.kind === 'theme') {
+        for (const bookIdx of (expanded.relatedBookIds || [])) push(entries[bookIdx]);
+        for (const entry of entries) {
+            if (expanded.links.has(entry.id)) push(entry);
+        }
+        neighbors.sort((a, b) => {
+            const rank = e => e.kind === 'book' ? (expanded.ownerBookIds?.has(e.bookIndex) ? 0 : 1) : 2;
+            return rank(a) - rank(b) || b.links.size - a.links.size || a.id - b.id;
+        });
+    } else {
+        const directBooks = [];
+        const bridgeConcepts = [];
+        const localConcepts = [];
+        for (const entry of entries) {
+            if (!expanded.links.has(entry.id)) continue;
+            if (entry.kind === 'book') directBooks.push(entry);
+            else if (isCrossBookBridge(entry)) bridgeConcepts.push(entry);
+            else localConcepts.push(entry);
+        }
+        const hasCrossBook = directBooks.length > 0 || bridgeConcepts.length > 0;
+        for (const b of directBooks) push(b);
+        for (const c of bridgeConcepts) push(c);
+        if (includeLocalNotes || !hasCrossBook) {
+            for (const c of localConcepts) push(c);
+        }
+        neighbors.sort((a, b) => {
+            const rank = e => e.kind === 'book' ? 0 : (isCrossBookBridge(e) ? 1 : 2);
+            return rank(a) - rank(b) || b.links.size - a.links.size || a.id - b.id;
+        });
+    }
+    return [expanded, ...neighbors];
 }
 
 // In a two-edition category, align each connected set of concepts on a row.
@@ -577,61 +622,13 @@ function narrativeFlowLayout(nodes, width, stageHeight) {
     };
 }
 
-// Local Obsidian Graph view when focusing a single node:
-// - Focusing an ordered Book arranges earlier books on the LEFT, focal book CENTER (or LEFT if Book 1),
-//   later books on the RIGHT in ascending reading order, with bridge concepts flowing cleanly between them!
-// - Unordered books fall back to a radial constellation with bridge concepts aligned along each ray.
-/** The books of one connected circle in reading order, clockwise from the top; null when a circle would mislead. */
-function ringLayout(books, ties, width, stageHeight) {
-    if (books.length < 3 || books.length > 12) return null;
-    const reached = new Set([books[0].id]);
-    for (const id of reached) for (const key of ties.keys()) {
-        const ends = key.split(':').map(Number);
-        if (ends.includes(id)) for (const end of ends) reached.add(end);
-    }
-    if (books.some(({ id }) => !reached.has(id))) return null;
-    const ordered = [...books].sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.id - b.id);
-    const cx = width / 2, cy = stageHeight / 2, rx = Math.max(130, Math.min(width / 2 - 110, 380)), ry = Math.max(150, stageHeight / 2 - 90);
-    const positions = new Map(ordered.map(({ id }, i) => {
-        const angle = (i / ordered.length) * 2 * Math.PI - Math.PI / 2;
-        return [id, { x: cx + Math.cos(angle) * rx, y: cy - 14 + Math.sin(angle) * ry, cell: 168 }];
-    }));
-    return { positions, width, height: stageHeight, bounds: { minX: cx - rx - 100, maxX: cx + rx + 100, minY: cy - ry - 44, maxY: cy + ry + 52 } };
-}
-
-// Graceful organic Bezier filament connecting two nodes + exact curve midpoint for edge labels.
-function curvedEdgeGeometry(a, b, cx, cy, curveSign = 1) {
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const dist = Math.hypot(dx, dy);
-    const mx = (a.x + b.x) / 2;
-    const my = (a.y + b.y) / 2;
-    if (dist < 1) return { d: `M${a.x} ${a.y} L${b.x} ${b.y}`, midX: mx, midY: my };
-    const nx = -dy / dist;
-    const ny = dx / dist;
-    const outX = mx - cx;
-    const outY = my - cy;
-    const dot = nx * outX + ny * outY;
-    const dir = dot === 0 ? curveSign : (dot > 0 ? 1 : -1);
-    const bow = Math.min(32, dist * 0.12) * dir;
-    const qx = mx + nx * bow;
-    const qy = my + ny * bow;
-    return {
-        d: `M${a.x.toFixed(1)} ${a.y.toFixed(1)} Q${qx.toFixed(1)} ${qy.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`,
-        midX: 0.25 * a.x + 0.5 * qx + 0.25 * b.x,
-        midY: 0.25 * a.y + 0.5 * qy + 0.25 * b.y
-    };
-}
-
 // Smooth S-curve ribbon for two-edition parallel comparison mode.
 function ribbonEdgeGeometry(a, b) {
-    const mx = (a.x + b.x) / 2;
-    return {
-        d: `M${a.x.toFixed(1)} ${a.y.toFixed(1)} C${mx.toFixed(1)} ${a.y.toFixed(1)}, ${mx.toFixed(1)} ${b.y.toFixed(1)}, ${b.x.toFixed(1)} ${b.y.toFixed(1)}`,
-        midX: mx,
-        midY: (a.y + b.y) / 2
-    };
+    const mx = ((a.x + b.x) / 2).toFixed(1);
+    return `M${a.x.toFixed(1)} ${a.y.toFixed(1)} C${mx} ${a.y.toFixed(1)}, ${mx} ${b.y.toFixed(1)}, ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
 }
+
+const METRO_LANE_COLORS = ['#a78bfa', '#60a5fa', '#34d399', '#fbbf24', '#f472b6', '#22d3ee', '#fb923c', '#818cf8'];
 
 export function mountWikiMap(groups, entries, pick, options = {}) {
     const canvas = el('canvas'), pan = el('pan'), focus = el('focus'), category = el('category'), query = el('query');
@@ -647,58 +644,32 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
     const overview = atlas ? overviewNodes(entries) : entries;
     const selection = el('map-selection'), reset = el('map-reset'), open = el('map-open');
 
-    let expanded = null;
-    let peer = null;        // the other book, while the ties of two are read
-    let ties = new Map();
-    let showLocalNotes = false;
+    let expanded = null;         // the entry looked at
+    let page = 0;                // how many of its ties were seen before those shown
+    let gathered = null;         // what stands around it now
+    let viewMode = 'all';
     let seedOffset = 0;
-    let isPaired = false;
+    let isPaired = false, pairZoom = 1, worldW = 900, worldH = 560;
     let isMetro = false;
-    let metroZoom = 1;
-    const openLanes = new Set();
-    let worldW = 900, worldH = 560;
-    let worldBounds = null;
-    let cam = { x: 0, y: 0, k: 1 };
-    let hoveredId = null;
-    let activePositions = new Map();
-    let activeEdges = [];
-    let activeButtons = new Map();
-    let activeAdjacency = new Map();
-    let activeEntriesById = new Map();
-    let baseSelectionText = '';
-    let lastTerm = '';
-    let tiesOn = false;     // the lines stand for all ties of two books
+    let metroZoom = 1, metroMost = 1.55;
+    let pinnedLaneId = null;
+    let selectedStopId = null;
+    let restingText = '';
+    let found = [];              // what the search found, the closest first
+    const layouts = new Map();
+    const ties = atlas ? bookTies(entries) : new Map();
+    const hasStrong = atlas && entries.filter(entry => entry.kind === 'book').length > 2 && ties.size > 1;
+    const shortNames = new Map((storyArcs?.columns || []).map(({ book, shortTitle }) => [book.id, shortTitle]));
 
-    // Secondary toggle inside selection bar for revealing single-book local notes in focused book view.
-    let localToggleBtn = selection.querySelector('.wiki-local-notes-btn');
-    if (!localToggleBtn) {
-        localToggleBtn = document.createElement('button');
-        localToggleBtn.type = 'button';
-        localToggleBtn.className = 'wiki-local-notes-btn';
-        localToggleBtn.hidden = true;
-        selection.insertBefore(localToggleBtn, open);
+    // The ties of an entry that had no room around it.
+    let moreBtn = selection.querySelector('.wiki-local-notes-btn');
+    if (!moreBtn) {
+        moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.className = 'wiki-local-notes-btn';
+        selection.insertBefore(moreBtn, open);
     }
-    localToggleBtn.onclick = () => {
-        showLocalNotes = !showLocalNotes;
-        draw(true);
-    };
-
-    // Organic spring-damper physics for node sway on pan + rubber-band camera settle.
-    const prefersReducedMotion = typeof window !== 'undefined' &&
-        window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-    const sway = new Map(); // nodeId -> { ox, oy, vx, vy, weight, stiff, damp, max }
-    let camSpringActive = false;
-    let rafId = null;
-    let lastTickTs = 0;
-
-    const shortNames = new Map((storyArcs?.columns || []).flatMap(({ book, shortTitle }) => (book && shortTitle ? [[book.id, shortTitle]] : [])));
-    const look = {
-        color: entry => color(entry.category),
-        name: book => shortNames.get(book.id) || book.title,
-        meta: (a, b) => edgeMeta?.get(a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`) || {},
-        go: entry => highlight(entry),
-        pair: (a, b) => highlight(a, b)
-    };
+    moreBtn.hidden = true;
 
     const hasOrderedBooks = atlas && entries.filter(e => e.kind === 'book' && Number.isFinite(e.order)).length >= 2;
     const hasMetro = !!(atlas && storyArcs?.lanes?.length && storyArcs?.columns?.length >= 2);
@@ -711,10 +682,10 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
     hud.className = 'wiki-canvas-hud';
     hud.innerHTML = `
         <div class="wiki-hud-keys" aria-hidden="true">
-            <span class="wiki-key-item"><i class="wiki-key-book"></i>${t('wikiMap.book')}</span>
-            ${hasThemeNodes ? `<span class="wiki-key-item"><i class="wiki-key-theme"></i>${t('wikiMap.themeKey')}</span>` : ''}
-            <span class="wiki-key-item"><i class="wiki-key-note"></i>${t('atlas.concept')}</span>
-            <span class="wiki-key-item"><i class="wiki-key-wiki"></i>Wiki</span>
+            <span class="wiki-key-item" data-kind="book"><i class="wiki-key-book"></i>${t('wikiMap.book')}</span>
+            ${hasThemeNodes ? `<span class="wiki-key-item" data-kind="theme"><i class="wiki-key-theme" style="--dot:${color(entries.find(e => e.kind === 'theme').category)}"></i>${t('wikiMap.themeKey')}</span>` : ''}
+            <span class="wiki-key-item" data-kind="note"><i class="wiki-key-note"></i>${t('atlas.concept')}</span>
+            <span class="wiki-key-item" data-kind="wiki"><i class="wiki-key-wiki"></i>Wiki</span>
         </div>
         <div class="wiki-hud-actions">
             ${(hasMetro || hasOrderedBooks) ? `
@@ -727,6 +698,9 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
             <button type="button" class="wiki-hud-btn" data-action="shuffle" title="${t('wikiMap.shuffle')}" aria-label="${t('wikiMap.shuffle')}"${(hasMetro || hasOrderedBooks) ? ' hidden' : ''}>
                 <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 4.5A5.5 5.5 0 1 0 13.5 9"/><path d="M13 1.8v2.9h-2.9"/></svg>
             </button>
+            <button type="button" class="wiki-hud-btn" data-action="fit" title="${t('wikiMap.center')}" aria-label="${t('wikiMap.center')}">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="4.6"/><path d="M8 1.5v3.8M8 10.7v3.8M1.5 8h3.8M10.7 8h3.8"/></svg>
+            </button>
             <button type="button" class="wiki-hud-btn is-full" data-action="full">
                 <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
                 <span></span>
@@ -734,12 +708,46 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
         </div>
     `;
     stage.append(hud);
+    const viewSwitch = document.createElement('div');
+    viewSwitch.className = 'wiki-view-switch';
+    viewSwitch.setAttribute('role', 'group');
+    viewSwitch.setAttribute('aria-label', t('wikiMap.view'));
+    viewSwitch.hidden = true;
+    for (const [mode, name] of [['all', 'wikiMap.viewAll'], ['strong', 'wikiMap.viewStrong']]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'wiki-layout-btn';
+        button.dataset.action = 'view-' + mode;
+        button.textContent = t(name);
+        button.title = t(name + 'Title');
+        viewSwitch.append(button);
+    }
+    pan.append(viewSwitch);
+    const net = mountNetwork(pan, {
+        hover(item) {
+            if (!atlas) return;
+            const kind = item && t(item.kind === 'book' ? 'wikiMap.book' : item.kind === 'theme' ? 'wikiMap.theme' : item.kind === 'wiki' ? 'wikiMap.wikiEntry' : 'atlas.concept');
+            say(item ? `${item.title} · ${kind} · ${links(item.links.size)}` : restingText);
+        },
+        focus: item => look(item),
+        click(item) { if (atlas) look(item === expanded ? null : item); else pick(item); },
+        open(item) { if (atlas) void read(item); else pick(item); },
+        zoom(percentage, atStart, atEnd) {
+            el('fit').textContent = percent(percentage);
+            el('out').disabled = atStart;
+            el('in').disabled = atEnd;
+        }
+    });
+    net.view.setAttribute('aria-label', t('wikiMap.networkLabel'));
 
     // The map over the whole screen. Where the browser gives a page no full screen (iPhone), it fills the window.
     const frame = stage.parentElement;
     const nameFull = () => {
         const text = t(frame.classList.contains('is-full') ? 'wikiMap.leaveFull' : 'wikiMap.full');
-        hud.querySelector('[data-action="full"] span').textContent = text;
+        const button = hud.querySelector('[data-action="full"]');
+        button.querySelector('span').textContent = text;
+        button.title = text;
+        button.setAttribute('aria-label', text);
     };
     async function setFull(on) {
         frame.classList.toggle('is-full', on);
@@ -767,8 +775,8 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
         if (metroBtn) metroBtn.setAttribute('aria-pressed', String(layoutMode === 'metro'));
         if (flowBtn) flowBtn.setAttribute('aria-pressed', String(layoutMode === 'flow'));
         if (starBtn) starBtn.setAttribute('aria-pressed', String(layoutMode === 'constellation'));
-        if (shuffleBtn) shuffleBtn.hidden = isMetro || isPaired || (hasOrderedBooks && layoutMode === 'flow');
-        if (keysEl) keysEl.hidden = isMetro || tiesOn || isPaired;
+        if (shuffleBtn) shuffleBtn.hidden = isMetro || (hasOrderedBooks && layoutMode === 'flow');
+        if (keysEl) keysEl.hidden = isMetro;
     };
 
     el('focus-label').hidden = atlas;
@@ -792,8 +800,7 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
         chip.textContent = group.title;
         chip.onclick = () => {
             category.value = category.value === String(i) ? '' : String(i);
-            expanded = peer = null;
-            draw(true);
+            look(null);
         };
         legend.append(chip);
     });
@@ -808,813 +815,225 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
     focus.checked = false;
     query.value = '';
 
-    function labelInvScale(k) {
-        // Keep labels crisp ~11–12px on screen as you zoom in so zooming genuinely opens up space!
-        return k >= 1
-            ? Math.max(0.32, 1 / Math.pow(k, 0.92))
-            : Math.min(1.22, 1 / Math.pow(k, 0.55));
-    }
-
-    // Pan bounds so the constellation can never be dragged off-screen into empty black space.
-    function camLimits(k = cam.k) {
-        const vw = pan.clientWidth || 800;
-        const vh = pan.clientHeight || 560;
-        const b = worldBounds || { minX: 0, maxX: worldW, minY: 0, maxY: worldH };
-        const bw = Math.max(120, (b.maxX - b.minX) * k);
-        const bh = Math.max(120, (b.maxY - b.minY) * k);
-        const keepX = Math.min(vw * 0.55, Math.max(150, bw * 0.52));
-        const keepY = Math.min(vh * 0.55, Math.max(120, bh * 0.52));
-        const loX = keepX - b.maxX * k;
-        const hiX = (vw - keepX) - b.minX * k;
-        const loY = keepY - b.maxY * k;
-        const hiY = (vh - keepY) - b.minY * k;
-        return {
-            minX: Math.min(loX, hiX),
-            maxX: Math.max(loX, hiX),
-            minY: Math.min(loY, hiY),
-            maxY: Math.max(loY, hiY)
-        };
-    }
-
-    function rubberBand(val, min, max) {
-        if (val < min) {
-            const over = min - val;
-            return min - (over * 0.28) / (1 + over / 180);
-        }
-        if (val > max) {
-            const over = val - max;
-            return max + (over * 0.28) / (1 + over / 180);
-        }
-        return val;
-    }
-
-    function clampCam(k = cam.k) {
-        const lim = camLimits(k);
-        cam.x = Math.min(lim.maxX, Math.max(lim.minX, cam.x));
-        cam.y = Math.min(lim.maxY, Math.max(lim.minY, cam.y));
-    }
-
-    function renderNodeAt(id) {
-        const pos = activePositions.get(id);
-        const btn = activeButtons.get(id);
-        if (!pos || !btn) return;
-        const sw = sway.get(id);
-        const ox = sw ? sw.ox : 0;
-        const oy = sw ? sw.oy : 0;
-        btn.style.left = (pos.x + ox).toFixed(2) + 'px';
-        btn.style.top = (pos.y + oy).toFixed(2) + 'px';
-    }
-
-    function positionEdgeLabel(edgeRec, midX, midY) {
-        edgeRec.midX = midX;
-        edgeRec.midY = midY;
-        if (!edgeRec.labelEl) return;
-        const inv = labelInvScale(cam.k);
-        const [dx, dy] = (edgeRec.nudge || [0, 0]).map(px => px / Math.max(0.25, cam.k));
-        edgeRec.labelEl.setAttribute('transform', `translate(${(midX + dx).toFixed(1)} ${(midY + dy).toFixed(1)}) scale(${inv.toFixed(4)})`);
-    }
-
-    function renderAllEdgesWithSway() {
-        const cx = worldW / 2;
-        const cy = worldH / 2;
-        for (const edgeRec of activeEdges) {
-            const a = activePositions.get(edgeRec.from);
-            const b = activePositions.get(edgeRec.to);
-            if (!a || !b) continue;
-            const sa = sway.get(edgeRec.from);
-            const sb = sway.get(edgeRec.to);
-            const pa = sa ? { x: a.x + sa.ox, y: a.y + sa.oy } : a;
-            const pb = sb ? { x: b.x + sb.ox, y: b.y + sb.oy } : b;
-            const geom = isPaired ? ribbonEdgeGeometry(pa, pb) : curvedEdgeGeometry(pa, pb, cx, cy, edgeRec.sign);
-            edgeRec.el.setAttribute('d', geom.d);
-            if (edgeRec.labelEl) positionEdgeLabel(edgeRec, geom.midX, geom.midY);
-        }
-    }
-
-    function impulsePanSway(dxScreen, dyScreen) {
-        if (prefersReducedMotion || isPaired || !activeButtons.size) return;
-        const invK = 1 / Math.max(0.5, cam.k);
-        const wx = Math.max(-42, Math.min(42, dxScreen * invK));
-        const wy = Math.max(-42, Math.min(42, dyScreen * invK));
-        for (const [id, entry] of activeEntriesById) {
-            let st = sway.get(id);
-            if (!st) {
-                const isHeavy = entry.kind === 'book' || entry.kind === 'theme';
-                const phase = ((id * 2654435761) >>> 0) % 100 / 100; // 0..1 deterministic organic variation
-                st = {
-                    ox: 0, oy: 0, vx: 0, vy: 0,
-                    weight: isHeavy ? (0.18 + phase * 0.08) : (0.34 + phase * 0.18),
-                    stiff: isHeavy ? (165 + phase * 25) : (120 + phase * 32),
-                    damp: isHeavy ? 17 : 13.5,
-                    max: isHeavy ? 9 : 16
-                };
-                sway.set(id, st);
-            }
-            // Lag softly opposite to camera drag so stars feel suspended on silk threads.
-            st.vx += -wx * st.weight * 8.5;
-            st.vy += -wy * st.weight * 8.5;
-        }
-        ensurePhysicsLoop();
-    }
-
-    function ensurePhysicsLoop() {
-        if (rafId != null || typeof requestAnimationFrame !== 'function') return;
-        lastTickTs = performance.now();
-        rafId = requestAnimationFrame(tickPhysics);
-    }
-
-    function tickPhysics(ts) {
-        rafId = null;
-        const dt = Math.min(0.032, Math.max(0.004, (ts - lastTickTs) / 1000));
-        lastTickTs = ts;
-        let moving = false;
-
-        if (camSpringActive && !isPaired) {
-            const lim = camLimits(cam.k);
-            const tx = Math.min(lim.maxX, Math.max(lim.minX, cam.x));
-            const ty = Math.min(lim.maxY, Math.max(lim.minY, cam.y));
-            const ex = tx - cam.x;
-            const ey = ty - cam.y;
-            if (Math.hypot(ex, ey) < 0.4) {
-                cam.x = tx;
-                cam.y = ty;
-                camSpringActive = false;
-            } else {
-                const factor = 1 - Math.exp(-15 * dt);
-                cam.x += ex * factor;
-                cam.y += ey * factor;
-                moving = true;
-            }
-            applyCamera();
-        }
-
-        if (sway.size && !isPaired) {
-            let swayDirty = false;
-            for (const [id, st] of sway) {
-                if (!activePositions.has(id)) { sway.delete(id); continue; }
-                const ax = -st.stiff * st.ox - st.damp * st.vx;
-                const ay = -st.stiff * st.oy - st.damp * st.vy;
-                st.vx += ax * dt;
-                st.vy += ay * dt;
-                st.ox = Math.max(-st.max, Math.min(st.max, st.ox + st.vx * dt));
-                st.oy = Math.max(-st.max, Math.min(st.max, st.oy + st.vy * dt));
-                if (Math.abs(st.ox) < 0.05 && Math.abs(st.oy) < 0.05 && Math.abs(st.vx) < 0.15 && Math.abs(st.vy) < 0.15) {
-                    st.ox = 0; st.oy = 0; st.vx = 0; st.vy = 0;
-                    renderNodeAt(id);
-                    sway.delete(id);
-                    swayDirty = true;
-                } else {
-                    renderNodeAt(id);
-                    swayDirty = true;
-                    moving = true;
-                }
-            }
-            if (swayDirty) renderAllEdgesWithSway();
-        }
-
-        if (moving) rafId = requestAnimationFrame(tickPhysics);
-    }
-
-    // Smart Obsidian-style screen-space label decluttering:
-    // Guarantees zero overlapping labels at every zoom level. Because label size stays
-    // nearly constant on screen while node spacing scales linearly with k, zooming in
-    // reliably reveals EVERY star's label cleanly!
-    function updateLabelVisibility() {
-        if (isPaired || !activeButtons.size) return;
-        const k = cam.k;
-        const invScale = labelInvScale(k);
-        const effScale = k * invScale;
-        const hoverNeighbors = hoveredId != null ? (activeAdjacency.get(hoveredId) || new Set()) : null;
-
-        const ordered = [...activeEntriesById.values()].sort((a, b) => {
-            const rank = item => {
-                if (item.id === hoveredId) return 0;
-                if (hoverNeighbors?.has(item.id)) return 2;
-                if (item.kind === 'book') return 3;
-                if (item.kind === 'theme') return 3.3;
-                if (isCrossBookBridge(item)) return 4;
-                return 5;
-            };
-            return rank(a) - rank(b) || b.links.size - a.links.size || a.id - b.id;
-        });
-
-        // Only guard against star-core collisions at overview zoom; once zoomed in (k >= 1.25),
-        // nodes have real physical room and labels should reveal eagerly.
-        const starBoxes = [];
-        if (k < 1.25) {
-            for (const item of ordered) {
-                const pos = activePositions.get(item.id);
-                if (!pos) continue;
-                const sx = pos.x * k + cam.x;
-                const sy = pos.y * k + cam.y;
-                const r = (item.kind === 'book' ? 12 : 7) * k + 2;
-                starBoxes.push({ id: item.id, x1: sx - r, y1: sy - r, x2: sx + r, y2: sy + r });
+    /** What the map shows: the overview, a category or what a search found. */
+    function shownEntries(term) {
+        const pool = atlas && !term && !category.value ? overview : entries, categoryId = Number(category.value);
+        const categoryBooks = atlas && category.value ? groups[categoryId]?.books : null;
+        const editionBooks = categoryBooks?.length === 2 && entries[categoryBooks[0]]?.editions?.has(categoryBooks[1]) ? categoryBooks : null;
+        found = searchEntries(pool.filter(entry =>
+            (!focus.checked || entry === selected || (selected.links.has(entry.id) &&
+                (shared.checked || !isShared(selected.links.get(entry.id))))) &&
+            (!category.value || entry.category === categoryId ||
+                (entry.kind === 'wiki' && editionBooks?.some(id => entry.ownerBookIds.has(id))))), term, entries);
+        const shown = found.map(({ entry }) => entry);
+        // The text of a book is the names of its concepts, which are results themselves.
+        found = term ? found.filter(({ entry, named }) => named || entry.kind !== 'book') : [];
+        if (!atlas || !term) return shown;
+        const ids = new Set(shown.map(entry => entry.id));
+        for (const entry of [...shown]) {
+            if (entry.kind !== 'note' && entry.kind !== 'wiki') continue;
+            for (const id of entry.relatedBookIds || entry.ownerBookIds || []) {
+                const book = entries[id];
+                if (!book || ids.has(id) || (category.value && book.category !== categoryId)) continue;
+                ids.add(id);
+                shown.push(book);
             }
         }
-
-        const placed = [];
-        for (const item of ordered) {
-            const btn = activeButtons.get(item.id);
-            const pos = activePositions.get(item.id);
-            if (!btn || !pos) continue;
-
-            const isForced = item.id === hoveredId;
-            const isHoverNb = !!hoverNeighbors?.has(item.id);
-            const isBook = item.kind === 'book' || item.kind === 'theme';
-
-            // Project star position & true screen-space label footprint.
-            const sx = pos.x * k + cam.x;
-            const sy = pos.y * k + cam.y;
-            const fontPx = (isBook ? 12.5 : 11.2) * effScale;
-            const maxW = (isBook ? 176 : 146) * effScale;
-            const estChars = Math.min(item.title.length, 34);
-            const rawW = estChars * fontPx * 0.50;
-            const lines = rawW > maxW ? 2 : 1;
-            const boxW = Math.min(maxW, Math.max(46, lines > 1 ? maxW : rawW)) + 8;
-            const boxH = lines * (fontPx * 1.24) + 4;
-            const topY = sy + (isBook ? 14 : 10) * Math.min(1.35, k);
-
-            const box = {
-                x1: sx - boxW / 2,
-                y1: topY,
-                x2: sx + boxW / 2,
-                y2: topY + boxH
-            };
-
-            if (isForced || k >= 1.75) {
-                btn.dataset.label = 'shown';
-                placed.push(box);
-                continue;
-            }
-            const hitsLabel = placed.some(p => !(box.x2 < p.x1 || box.x1 > p.x2 || box.y2 < p.y1 || box.y1 > p.y2));
-            if (isHoverNb && ((hoverNeighbors?.size || 0) <= 12 || !hitsLabel)) {
-                btn.dataset.label = 'shown';
-                placed.push(box);
-                continue;
-            }
-            const hitsStar = !isBook && starBoxes.length > 0 && starBoxes.some(s => s.id !== item.id && !(box.x2 < s.x1 || box.x1 > s.x2 || box.y2 < s.y1 || box.y1 > s.y2));
-            if (!hitsLabel && (!hitsStar || tiesOn)) {
-                btn.dataset.label = 'shown';
-                placed.push(box);
-            } else {
-                btn.dataset.label = 'quiet';
-            }
-        }
-        updateEdgeLabelVisibility(placed);
+        return shown;
     }
 
-    function updateEdgeLabelVisibility(nodeLabelBoxes = []) {
-        if (isPaired || !activeEdges.length) return;
-        const k = cam.k;
-        const inv = labelInvScale(k);
-        const eff = k * inv;
-        const allowPassive = tiesOn || k >= 1.25 || activeEdges.length <= 16;
-        const placed = [];
-        const overlaps = (box, list) => list.some(p => !(box.x2 < p.x1 || box.x1 > p.x2 || box.y2 < p.y1 || box.y1 > p.y2));
-        const slides = [0, -24, 24, -48, 48, -80, 80];
+    function say(text) { el('map-name').textContent = text; }
 
-        for (const edgeRec of activeEdges) {
-            if (!edgeRec.labelEl) continue;
-            const isLit = edgeRec.el.classList.contains('is-lit');
-            edgeRec.labelEl.classList.toggle('is-lit', isLit);
-            const sx = edgeRec.midX * k + cam.x;
-            const baseSy = edgeRec.midY * k + cam.y;
-            const w = (edgeRec.labelW * eff) / 2 + (isLit ? 4 : 6);
-            const h = 11 * eff + (isLit ? 3 : 4);
-
-            // A label that would cover another slides along its own line, which is straight enough near the middle.
-            const a = activePositions.get(edgeRec.from), b = activePositions.get(edgeRec.to), length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-            const boxAt = ([dx, dy]) => ({ x1: sx + dx - w, y1: baseSy + dy - h, x2: sx + dx + w, y2: baseSy + dy + h });
-            const free = isLit || allowPassive ? slides.filter(px => Math.abs(px) < length * k * .3)
-                .map(px => [(b.x - a.x) / length * px, (b.y - a.y) / length * px])
-                .find(nudge => { const box = boxAt(nudge); return !overlaps(box, placed) && !overlaps(box, nodeLabelBoxes); }) : null;
-            edgeRec.nudge = free || [0, 0];
-            const show = !!free || isLit;
-            edgeRec.labelEl.classList.toggle('is-shown', show);
-            if (!show) continue;
-            positionEdgeLabel(edgeRec, edgeRec.midX, edgeRec.midY);
-            placed.push(boxAt(edgeRec.nudge));
-        }
+    /** The line above the map: what is looked at, or how to look closer. */
+    function describe(neighbors) {
+        reset.hidden = open.hidden = !expanded;
+        open.textContent = t('wikiMap.toText');
+        if (expanded) {
+            const bookCount = neighbors.filter(n => n.kind === 'book').length, rest = neighbors.length - bookCount;
+            restingText = [expanded.title, bookCount && t('wikiMap.linkedBooks', { count: bookCount }),
+                rest && t(expanded.kind === 'book' ? 'atlas.conceptCount' : 'wikiMap.relatedConcepts', { count: rest })].filter(Boolean).join(' · ');
+        } else restingText = found.length ? t('wikiMap.closest', { title: found[0].entry.title }) : t('wikiMap.hint');
+        say(restingText);
     }
 
-    function applyCamera() {
-        if (isPaired) {
-            canvas.style.transform = '';
-            canvas.style.width = worldW * cam.k + 'px';
-            canvas.style.height = worldH * cam.k + 'px';
-            canvas.style.setProperty('--scale', cam.k);
-            el('fit').textContent = percent(Math.round(cam.k * 100));
-            el('out').disabled = cam.k <= 0.75;
-            el('in').disabled = cam.k >= 2;
-            return;
-        }
-        canvas.style.width = worldW + 'px';
-        canvas.style.height = worldH + 'px';
-        canvas.style.transform = `translate3d(${cam.x.toFixed(1)}px, ${cam.y.toFixed(1)}px, 0) scale(${cam.k.toFixed(4)})`;
-        canvas.style.setProperty('--scale', '1');
-        canvas.style.setProperty('--inv-k', labelInvScale(cam.k).toFixed(4));
-        const tier = cam.k < 0.65 ? 'far' : cam.k > 1.20 ? 'near' : 'mid';
-        canvas.dataset.zoomTier = tier;
-        el('fit').textContent = percent(Math.round(cam.k * 100));
-        el('out').disabled = cam.k <= 0.45;
-        el('in').disabled = cam.k >= 3.2;
-        updateLabelVisibility();
-    }
-
-    function fitCamera() {
-        camSpringActive = false;
-        if (isPaired) {
-            cam = { x: 0, y: 0, k: 1 };
-            applyCamera();
-            return;
-        }
-        const vw = pan.clientWidth || 800;
-        const vh = pan.clientHeight || 560;
-        if (!worldBounds) {
-            cam = { x: (vw - worldW) / 2, y: (vh - worldH) / 2, k: 1 };
-            applyCamera();
-            return;
-        }
-        const bw = Math.max(120, worldBounds.maxX - worldBounds.minX);
-        const bh = Math.max(120, worldBounds.maxY - worldBounds.minY);
-        const k = Math.min(1.18, Math.max(0.48, Math.min((vw - 24) / bw, (vh - 36) / bh)));
-        const midX = (worldBounds.minX + worldBounds.maxX) / 2;
-        const midY = (worldBounds.minY + worldBounds.maxY) / 2;
-        cam = {
-            k,
-            x: vw / 2 - midX * k,
-            y: vh / 2 - midY * k
-        };
-        clampCam(k);
-        applyCamera();
-    }
-
-    function zoomAround(nextK, anchorX, anchorY) {
-        const minK = isPaired ? 0.75 : 0.45;
-        const maxK = isPaired ? 2.0 : 3.2;
-        const clamped = Math.min(maxK, Math.max(minK, nextK));
-        if (isPaired) {
-            cam.k = clamped;
-            applyCamera();
-            return;
-        }
-        const ratio = clamped / cam.k;
-        cam.x = anchorX - (anchorX - cam.x) * ratio;
-        cam.y = anchorY - (anchorY - cam.y) * ratio;
-        cam.k = clamped;
-        camSpringActive = false;
-        clampCam(clamped);
-        applyCamera();
-    }
-
-    function setHover(nodeId) {
-        if (hoveredId === nodeId) return;
-        hoveredId = nodeId;
-        const has = nodeId != null && activeButtons.has(nodeId);
-        canvas.classList.toggle('has-hover', has);
-        const neighbors = has ? (activeAdjacency.get(nodeId) || new Set()) : null;
-
-        for (const [id, btn] of activeButtons) {
-            const isSelf = has && id === nodeId;
-            const isNb = has && neighbors.has(id);
-            btn.classList.toggle('is-hovered', isSelf);
-            btn.classList.toggle('is-neighbor', isNb);
-        }
-        for (const edgeRec of activeEdges) {
-            const lit = has && (edgeRec.from === nodeId || edgeRec.to === nodeId);
-            edgeRec.el.classList.toggle('is-lit', lit);
-        }
-
-        updateLabelVisibility();
-
-        if (atlas && !isPaired) {
-            const nameEl = el('map-name');
-            if (has) {
-                const entry = activeEntriesById.get(nodeId);
-                if (entry) {
-                    const degree = tiesOn ? activeEdges.reduce((n, { from, to, weight }) => n + (from === nodeId || to === nodeId ? weight : 0), 0) : entry.links.size;
-                    const kindLabel = t(entry.kind === 'book' ? 'wikiMap.book' : entry.kind === 'theme' ? 'wikiMap.theme' : entry.kind === 'wiki' ? 'wikiMap.wikiEntry' : 'atlas.concept');
-                    nameEl.textContent = `${entry.title} · ${kindLabel} · ${links(degree)}`;
-                }
-            } else {
-                nameEl.textContent = baseSelectionText;
-            }
-        }
-    }
-
-    function refreshNodeEdges(nodeId) {
-        const cx = worldW / 2;
-        const cy = worldH / 2;
-        for (const edgeRec of activeEdges) {
-            if (edgeRec.from !== nodeId && edgeRec.to !== nodeId) continue;
-            const a = activePositions.get(edgeRec.from);
-            const b = activePositions.get(edgeRec.to);
-            if (!a || !b) continue;
-            const geom = isPaired ? ribbonEdgeGeometry(a, b) : curvedEdgeGeometry(a, b, cx, cy, edgeRec.sign);
-            edgeRec.el.setAttribute('d', geom.d);
-            if (edgeRec.labelEl) positionEdgeLabel(edgeRec, geom.midX, geom.midY);
-        }
-    }
-
-    function draw(animate = false) {
+    function draw() {
         if (el('map').hidden || !pan.clientWidth) return;
-        hoveredId = null;
         syncLegendChips();
         const term = query.value.trim();
-        const pool = atlas && !term && !category.value ? overview : entries;
-        sway.clear();
-        camSpringActive = false;
-        ties = bookTies(entries, { shared: shared.checked });
-        let shown, results = [];
-        if (expanded) {
-            shown = [expanded];
-        } else {
-            const categoryId = Number(category.value);
-            const categoryBooks = atlas && category.value ? groups[categoryId]?.books : null;
-            const editionBooks = categoryBooks?.length === 2 && entries[categoryBooks[0]]?.editions?.has(categoryBooks[1])
-                ? categoryBooks : null;
-            results = searchEntries(pool.filter(entry =>
-                (!focus.checked || entry === selected || (selected.links.has(entry.id) &&
-                    (shared.checked || !isShared(selected.links.get(entry.id))))) &&
-                (!category.value || entry.category === categoryId ||
-                    (entry.kind === 'wiki' && editionBooks?.some(id => entry.ownerBookIds.has(id))))), term, entries);
-            shown = results.map(({ entry }) => entry);
-            if (!term) shown.sort((a, b) => a.id - b.id);
-            // The text of a book is the names of its concepts, which are results themselves.
-            results = results.filter(({ entry, named }) => named || entry.kind !== 'book');
-            if (atlas && term && shown.length) {
-                const shownIds = new Set(shown.map(e => e.id));
-                const extraBooks = [];
-                for (const entry of shown) {
-                    if (entry.kind !== 'note' && entry.kind !== 'wiki') continue;
-                    for (const bookIdx of (entry.relatedBookIds || entry.ownerBookIds || [])) {
-                        const bookEntry = entries[bookIdx];
-                        if (!bookEntry || shownIds.has(bookEntry.id)) continue;
-                        if (category.value && bookEntry.category !== Number(category.value)) continue;
-                        shownIds.add(bookEntry.id);
-                        extraBooks.push(bookEntry);
-                    }
-                }
-                if (extraBooks.length) shown = [...shown, ...extraBooks];
-            }
-        }
-
-        if (atlas) {
-            reset.hidden = !expanded;
-            open.hidden = !expanded || !!peer;
-            localToggleBtn.hidden = true;
-            reset.textContent = peer ? '← ' + look.name(expanded) : term ? '← ' + t('wikiMap.results') : t('wiki.overview');
-            open.textContent = t(expanded?.kind === 'book' ? 'wikiMap.openBook'
-                : expanded?.kind === 'theme' ? 'wikiMap.openTheme'
-                    : expanded?.kind === 'note' ? 'wikiMap.openConcept' : 'wiki.openEntry');
-            baseSelectionText = peer ? `${look.name(expanded)} ↔ ${look.name(peer)}` : expanded ? expanded.title : t(term ? 'wikiMap.hintFound' : 'wikiMap.hint');
-            el('map-name').textContent = baseSelectionText;
-        }
-
-        hoveredId = null;
-        canvas.replaceChildren();
-        canvas.classList.remove('has-hover');
-        canvas.classList.toggle('is-revealing', animate === true);
-
-        if (!shown.length || (atlas && term && !expanded && layoutMode !== 'metro' && !results.length)) {
-            isPaired = false;
-            isMetro = false;
-            pan.classList.remove('is-comparing', 'is-metro');
-            canvas.classList.remove('is-comparing', 'is-metro');
-            hud.hidden = true;
-            el('tally').textContent = t('wikiMap.noEntry');
-            canvas.style.transform = '';
-            canvas.style.height = '120px';
-            canvas.style.width = '100%';
-            return;
-        }
-
-        const center = shown.includes(selected) ? selected : shown[0];
-        const vw = pan.clientWidth;
-        const paired = atlas && !expanded && !term && category.value && editionLayout(shown, vw);
+        let shown = shownEntries(term);
+        // The strong ties are a view of the whole library; a search shows what it found.
+        const strongOnly = viewMode === 'strong' && hasStrong && !term;
+        const paired = atlas && !expanded && !term && category.value && editionLayout(shown, pan.clientWidth);
         isPaired = !!paired;
-        const useMetro = !!(hasMetro && !isPaired && !expanded && layoutMode === 'metro');
-        // Without a search the network is the books alone; what ties them opens with a click. One or two books need no network.
-        const lone = atlas && !isPaired && !useMetro && !expanded && !term ? shown.filter(({ kind }) => kind === 'book') : [];
-        const board = expanded ? [expanded, peer] : lone.length === 1 ? lone
-            : lone.length === 2 && tiesBetween(ties, ...lone).length ? lone : null;
-        tiesOn = lone.length > 1 && !board;
-        if (tiesOn) shown = lone;
-        const found = shown.length, listed = atlas && !!term && !expanded && !useMetro;
-        if (atlas && !isPaired && !useMetro && !listed && found > MOST_DRAWN) {
-            shown = [...shown].sort((a, b) => (b.kind === 'book') - (a.kind === 'book') || b.links.size - a.links.size || a.id - b.id).slice(0, MOST_DRAWN);
-        }
-        isMetro = useMetro || !!board || listed;
+        isMetro = !!(hasMetro && !isPaired && !expanded && layoutMode === 'metro' && shown.length);
+        if (strongOnly && !isMetro && !isPaired) shown = shown.filter(entry => entry.kind === 'book');
+
+        const neighbors = !expanded ? [] : strongestFirst(expanded, atlas ? expandedAtlasNeighborhood(expanded, entries).slice(1)
+            : entries.filter(entry => expanded.links.has(entry.id)), { ties, edgeMeta, isBridge: isCrossBookBridge });
+        if (atlas) describe(neighbors);
+        moreBtn.hidden = true;
+
+        canvas.replaceChildren();
+        canvas.removeAttribute('style');
         pan.classList.toggle('is-comparing', isPaired);
         canvas.classList.toggle('is-comparing', isPaired);
         pan.classList.toggle('is-metro', isMetro);
         canvas.classList.toggle('is-metro', isMetro);
-        canvas.classList.toggle('has-ties', tiesOn);
-        canvas.classList.toggle('compact-comparison', isPaired && vw < 510);
-        hud.querySelector('.wiki-layout-switch')?.toggleAttribute('hidden', isPaired);
+        canvas.classList.toggle('compact-comparison', isPaired && pan.clientWidth < 510);
         hud.classList.toggle('is-paired', isPaired);
-        if (!isMetro && !isPaired) {
-            // Reset any residual scroll from Şeritler / comparison before switching into transform-based pan/zoom.
-            pan.scrollLeft = 0;
-            pan.scrollTop = 0;
-        }
-
-        if (board) {
-            renderBoard(...board);
-            return;
-        }
-        if (listed) {
-            renderResults(results, term);
-            return;
-        }
-        if (isMetro) {
-            renderMetroBoard(shown, vw, term, category.value);
-            return;
-        }
-
-        if (paired && shared.checked) {
-            const name = el('map-name');
-            baseSelectionText = t('wiki.editionSummary', { count: paired.matches });
-            name.textContent = baseSelectionText;
-        }
-
-        // Read here: the board of lanes, which may have stood before, has another height.
-        const vh = Math.max(380, pan.clientHeight || 560);
-        let layoutResult;
-        if (paired) {
-            layoutResult = { positions: paired.positions, width: vw, height: paired.height, bounds: null };
-        } else if (tiesOn && layoutMode !== 'flow' && (layoutResult = ringLayout(shown, ties, vw, vh))) {
-            // the circle is laid out
-        } else if (atlas && layoutMode === 'flow' && shown.filter(e => e.kind === 'book' && Number.isFinite(e.order)).length >= 2) {
-            layoutResult = narrativeFlowLayout(shown, vw, vh);
-        } else {
-            const ordered = !atlas && shown.includes(center)
-                ? [center, ...shown.filter(e => e !== center)]
-                : shown;
-            layoutResult = constellationLayout(ordered, vw, vh, atlas, seedOffset);
-        }
+        hud.hidden = !shown.length || (isPaired && !frame.classList.contains('is-full'));
         syncLayoutSwitch();
+        viewSwitch.hidden = !hasStrong || isMetro || isPaired || !!term || !shown.length;
+        for (const button of viewSwitch.children) button.setAttribute('aria-pressed', String(button.dataset.action === 'view-' + viewMode));
 
-        activePositions = layoutResult.positions;
-        worldW = layoutResult.width;
-        worldH = layoutResult.height;
-        worldBounds = layoutResult.bounds || null;
-        activeEdges = [];
-        activeButtons = new Map();
-        activeAdjacency = new Map();
-        activeEntriesById = new Map(shown.map(item => [item.id, item]));
+        if (!shown.length && !expanded) {
+            net.hide();
+            el('tally').textContent = t('wikiMap.noEntry');
+            return;
+        }
+        if (isMetro) { net.hide(); renderMetroBoard(shown, pan.clientWidth, term, category.value); return; }
+        if (isPaired) { net.hide(); drawEditions(shown, paired); return; }
+        pan.scrollLeft = pan.scrollTop = 0;
+        const linkCount = drawNetwork(shown, strongOnly);
+        if (expanded) gather(neighbors);
+        else if (gathered) { gathered = null; net.focus(null); }
+        tally(expanded ? [expanded, ...neighbors] : shown, expanded ? neighbors.length : linkCount);
+    }
 
+    function tally(shown, linkCount) {
+        const count = kind => shown.filter(n => n.kind === kind).length, noteCount = count('note'), wikiCount = count('wiki'), themeCount = count('theme');
+        const other = shown.length - count('book') - noteCount - wikiCount - themeCount;
+        el('tally').textContent = [
+            count('book') && books(count('book')), noteCount && t('atlas.conceptCount', { count: noteCount }),
+            themeCount && t('atlas.themeCount', { count: themeCount }), wikiCount && t('atlas.wikiEntryCount', { count: wikiCount }), other && t('atlas.entryCount', { count: other }), links(linkCount)
+        ].filter(Boolean).join(' · ');
+    }
+
+    const seenAs = item => ({ color: color(item.category), name: shortNames.get(item.id), order: item.kind === 'book' && Number.isFinite(item.order) ? item.order : null });
+
+    /** The free network. Its places are computed once for each set of entries, whatever is looked at afterwards. */
+    function drawNetwork(shown, strongOnly) {
+        // The key explains only what is on the map.
+        for (const key of hud.querySelectorAll('.wiki-key-item')) key.hidden = !shown.some(n => (n.kind || 'note') === key.dataset.kind);
+        const ids = new Set(shown.map(item => item.id));
+        const strong = atlas && !query.value.trim() ? strongestTies(shared.checked ? ties : bookTies(entries, { shared: false }), shown.filter(item => item.kind === 'book')) : [];
+        const strongKeys = new Set(strong.map(tie => tie.key)), drawn = new Set(strongKeys);
+        const lines = strong.map(({ from, to, key }) => ({ from, to, strong: true, relation: edgeMeta?.get(key)?.relation || '' }));
+        if (!strongOnly) for (const item of shown) for (const [target, type] of item.links) {
+            const key = pairKey(item.id, target);
+            if (target === item.id || !ids.has(target) || drawn.has(key) || (!shared.checked && isShared(type))) continue;
+            drawn.add(key);
+            lines.push({ from: item.id, to: target, shared: isShared(type), relation: edgeMeta?.get(key)?.relation || '' });
+        }
+
+        const flow = atlas && layoutMode === 'flow' && !strongOnly && shown.filter(e => e.kind === 'book' && Number.isFinite(e.order)).length >= 2;
+        const setKey = [flow, strongOnly, seedOffset, ...[...ids].sort((a, b) => a - b)].join();
+        if (!layouts.has(setKey)) {
+            // Among the books alone only the strong ties pull, so that those they join stand together.
+            const nodes = !strongOnly ? shown : shown.map(item => ({ ...item,
+                links: new Map(strong.filter(tie => tie.from === item.id || tie.to === item.id).map(tie => [tie.from === item.id ? tie.to : tie.from, 'out'])) }));
+            layouts.set(setKey, flow ? narrativeFlowLayout(nodes, 1100, 620) : constellationLayout(nodes, 1100, 620, atlas, seedOffset));
+        }
+        const { positions, spineRows } = layouts.get(setKey), results = new Map(found.map(result => [result.entry, result]));
+        net.show(shown.map(item => ({ item, ...positions.get(item.id), ...seenAs(item), aside: !!results.get(item) && !results.get(item).named && found[0].named })),
+            lines, { spineRows, first: found[0]?.entry });
+        return lines.length;
+    }
+
+    /** What the entry is tied to, around it. What the stage has no room for waits behind a button. */
+    function gather(neighbors) {
+        const from = page < neighbors.length ? page : 0, around = neighbors.slice(from, from + 25);
+        const key = expanded.id + ':' + from;
+        if (gathered?.key !== key || gathered.width !== pan.clientWidth || gathered.height !== pan.clientHeight) {
+            const fit = net.focus({ item: expanded, ...seenAs(expanded) },
+                around.map(item => ({ item, ...seenAs(item), relation: edgeMeta?.get(pairKey(expanded.id, item.id))?.relation || '' })));
+            gathered = { key, fit, width: pan.clientWidth, height: pan.clientHeight };
+        }
+        const next = from + gathered.fit, left = neighbors.length - next;
+        moreBtn.hidden = neighbors.length <= gathered.fit;
+        moreBtn.textContent = left > 0 ? t('wikiMap.more', { count: left }) : t('wikiMap.strongestAgain');
+        moreBtn.onclick = () => { page = left > 0 ? next : 0; draw(); };
+    }
+
+    // ---- Two editions of one book, side by side ----
+    function scaleEditions() {
+        canvas.style.width = worldW * pairZoom + 'px';
+        canvas.style.height = worldH * pairZoom + 'px';
+        canvas.style.setProperty('--scale', pairZoom);
+        el('fit').textContent = percent(Math.round(pairZoom * 100));
+        el('out').disabled = pairZoom <= 0.75;
+        el('in').disabled = pairZoom >= 2;
+    }
+
+    function drawEditions(shown, { positions, height, matches }) {
+        worldW = pan.clientWidth;
+        worldH = height;
+        if (shared.checked) say(restingText = t('wiki.editionSummary', { count: matches }));
         const svg = document.createElementNS(svgNS, 'svg');
         svg.setAttribute('viewBox', `0 0 ${worldW} ${worldH}`);
         svg.setAttribute('aria-hidden', 'true');
-
-        // Subtle luminous glow filter + faint cartographic rings for celestial depth.
-        const defs = document.createElementNS(svgNS, 'defs');
-        defs.innerHTML = `
-            <filter id="wiki-edge-glow" x="-25%" y="-25%" width="150%" height="150%">
-                <feGaussianBlur stdDeviation="2.2" result="blur"/>
-                <feMerge>
-                    <feMergeNode in="blur"/>
-                    <feMergeNode in="SourceGraphic"/>
-                </feMerge>
-            </filter>
-        `;
-        svg.append(defs);
-
-        const cx = worldW / 2;
-        const cy = worldH / 2;
-        if (!isPaired && layoutResult.spineRows?.length) {
-            const rings = document.createElementNS(svgNS, 'g');
-            rings.setAttribute('class', 'wiki-astro-rings');
-            for (let r = 0; r < layoutResult.spineRows.length; r++) {
-                const row = layoutResult.spineRows[r];
-                if (row.length >= 2) {
-                    let d = `M${row[0].x.toFixed(1)} ${row[0].y.toFixed(1)}`;
-                    for (let i = 1; i < row.length; i++) {
-                        const prev = row[i - 1], cur = row[i];
-                        const mx = ((prev.x + cur.x) / 2).toFixed(1);
-                        const my = ((prev.y + cur.y) / 2 - 14).toFixed(1);
-                        d += ` Q${mx} ${my} ${cur.x.toFixed(1)} ${cur.y.toFixed(1)}`;
-                    }
-                    const spine = document.createElementNS(svgNS, 'path');
-                    spine.setAttribute('class', 'wiki-spine');
-                    spine.setAttribute('d', d);
-                    rings.append(spine);
-                }
-                const nextRow = layoutResult.spineRows[r + 1];
-                if (row.length && nextRow?.length) {
-                    const a = row[row.length - 1];
-                    const b = nextRow[0];
-                    const midY = (a.y + b.y) / 2;
-                    const turn = document.createElementNS(svgNS, 'path');
-                    turn.setAttribute('class', 'wiki-spine is-turn');
-                    turn.setAttribute('d', `M${a.x.toFixed(1)} ${a.y.toFixed(1)} C${a.x.toFixed(1)} ${midY.toFixed(1)}, ${b.x.toFixed(1)} ${midY.toFixed(1)}, ${b.x.toFixed(1)} ${b.y.toFixed(1)}`);
-                    rings.append(turn);
-                }
-            }
-            svg.append(rings);
-        }
-
-        const edgeGroup = document.createElementNS(svgNS, 'g');
-        edgeGroup.setAttribute('class', 'wiki-edges');
-        svg.append(edgeGroup);
-        const edgeLabelGroup = document.createElementNS(svgNS, 'g');
-        edgeLabelGroup.setAttribute('class', 'wiki-edge-labels');
-        svg.append(edgeLabelGroup);
         canvas.append(svg);
-
-        const drawnEdges = new Set();
-        const gradientIds = new Map();
-
-        const addEdge = (fromItem, targetId, type) => {
-            if (!activePositions.has(targetId) || targetId === fromItem.id) return;
-            if (!shared.checked && isShared(type)) return;
-            const pair = fromItem.id < targetId ? `${fromItem.id}:${targetId}` : `${targetId}:${fromItem.id}`;
-            if (drawnEdges.has(pair)) return;
-            drawnEdges.add(pair);
-
-            if (!activeAdjacency.has(fromItem.id)) activeAdjacency.set(fromItem.id, new Set());
-            if (!activeAdjacency.has(targetId)) activeAdjacency.set(targetId, new Set());
-            activeAdjacency.get(fromItem.id).add(targetId);
-            activeAdjacency.get(targetId).add(fromItem.id);
-
-            const fromPos = activePositions.get(fromItem.id);
-            const otherPos = activePositions.get(targetId);
-            const targetEntry = activeEntriesById.get(targetId);
-            const sign = ((fromItem.id + targetId) % 2 === 0) ? 1 : -1;
-            const edge = document.createElementNS(svgNS, 'path');
-            const geom = isPaired
-                ? ribbonEdgeGeometry(fromPos, otherPos)
-                : curvedEdgeGeometry(fromPos, otherPos, cx, cy, sign);
-            edge.setAttribute('d', geom.d);
-
-            const sharedEdge = isShared(type) && type !== 'edition';
-            const crossBook = atlas && type !== 'local' && ((fromItem.kind === 'book' && targetEntry?.kind === 'book') ||
-                (fromItem.kind !== 'book' && targetEntry && targetEntry.kind !== 'book'));
-            edge.dataset.type = type === 'edition' ? 'edition' : type === 'local' ? 'local' : sharedEdge ? 'shared' : crossBook ? 'bridge' : 'direct';
-            if (sharedEdge && !tiesOn) edge.setAttribute('stroke-dasharray', '3.5 4.5');
-            if (isPaired && fromPos.side !== otherPos.side) edge.classList.add('active');
-            if ((!atlas && (fromItem === selected || targetId === selected.id))) edge.classList.add('active');
-
-            const c1 = color(fromItem.category);
-            const c2 = targetEntry ? color(targetEntry.category) : c1;
-            edge.style.setProperty('--edge', c1);
-            if (!isPaired && c1 !== c2) {
-                const gKey = `${fromItem.category}-${targetEntry.category}`;
-                let gradId = gradientIds.get(gKey);
-                if (!gradId) {
-                    gradId = `wiki-grad-${gKey}`;
-                    gradientIds.set(gKey, gradId);
-                    const lg = document.createElementNS(svgNS, 'linearGradient');
-                    lg.setAttribute('id', gradId);
-                    lg.setAttribute('gradientUnits', 'objectBoundingBox');
-                    const s1 = document.createElementNS(svgNS, 'stop');
-                    s1.setAttribute('offset', '0%');
-                    s1.setAttribute('stop-color', c1);
-                    const s2 = document.createElementNS(svgNS, 'stop');
-                    s2.setAttribute('offset', '100%');
-                    s2.setAttribute('stop-color', c2);
-                    lg.append(s1, s2);
-                    defs.append(lg);
-                }
-                edge.dataset.gradient = gradId;
-                edge.style.stroke = `url(#${gradId})`;
+        const lines = [], buttons = new Map();
+        const light = id => {
+            const near = new Set(id == null ? [] : [id]);
+            for (const line of lines) {
+                const lit = line.from === id || line.to === id;
+                line.path.classList.toggle('is-lit', lit);
+                if (lit) near.add(line.from).add(line.to);
             }
-            edgeGroup.append(edge);
-            const meta = edgeMeta?.get(pair);
-            const weight = tiesOn ? tiesBetween(ties, fromItem, targetEntry).length : 1;
-            const relation = tiesOn ? (weight > 1 ? String(weight) : '') : meta?.relation || '';
-            if (tiesOn) {
-                edge.style.strokeWidth = (1 + Math.sqrt(weight) * 1.15).toFixed(1) + 'px';
-                edge.style.setProperty('--strength', Math.min(.62, .2 + weight * .026).toFixed(2));
+            canvas.classList.toggle('has-hover', id != null);
+            for (const [own, button] of buttons) {
+                button.classList.toggle('is-hovered', own === id);
+                button.classList.toggle('is-neighbor', own !== id && near.has(own));
             }
-            let labelEl = null;
-            let labelW = 0;
-            if (relation && !isPaired) {
-                const shortRel = relation.length > 26 ? relation.slice(0, 25).trimEnd() + '…' : relation;
-                labelW = Math.max(tiesOn ? 24 : 36, shortRel.length * 6.2 + 14);
-                labelEl = document.createElementNS(svgNS, 'g');
-                labelEl.setAttribute('class', 'wiki-edge-label');
-                labelEl.style.setProperty('--edge', c1);
-                const rect = document.createElementNS(svgNS, 'rect');
-                rect.setAttribute('x', (-labelW / 2).toFixed(1));
-                rect.setAttribute('y', '-9.5');
-                rect.setAttribute('width', labelW.toFixed(1));
-                rect.setAttribute('height', '19');
-                rect.setAttribute('rx', '9.5');
-                const txt = document.createElementNS(svgNS, 'text');
-                txt.setAttribute('text-anchor', 'middle');
-                txt.setAttribute('dominant-baseline', 'central');
-                txt.textContent = shortRel;
-                labelEl.append(rect, txt);
-                edgeLabelGroup.append(labelEl);
-                if (tiesOn) labelEl.onclick = () => look.pair(fromItem, targetEntry);
-            }
-            const edgeRec = { el: edge, labelEl, labelW, relation, weight, from: fromItem.id, to: targetId, sign, midX: geom.midX, midY: geom.midY };
-            if (labelEl) positionEdgeLabel(edgeRec, geom.midX, geom.midY);
-            activeEdges.push(edgeRec);
         };
-
         for (const item of shown) {
-            const { x, y, cell, side } = activePositions.get(item.id);
+            const { x, y, cell, side } = positions.get(item.id);
             for (const [target, type] of item.links) {
-                if (target <= item.id) continue;
-                addEdge(item, target, type);
+                const other = positions.get(target);
+                if (target <= item.id || !other || (!shared.checked && isShared(type))) continue;
+                const path = document.createElementNS(svgNS, 'path');
+                path.setAttribute('d', ribbonEdgeGeometry({ x, y }, other));
+                path.dataset.type = type;
+                path.style.setProperty('--edge', color(item.category));
+                path.classList.toggle('active', side !== other.side);
+                svg.append(path);
+                lines.push({ path, from: item.id, to: target });
             }
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'wiki-point';
             button.dataset.id = item.id;
-            button.dataset.kind = item.kind || 'article';
-            const isBridge = atlas && item.kind !== 'book' && item.links.size > 1;
-            if (isBridge) button.dataset.bridge = 'true';
-            button.title = (item.tooltip || item.title) + (item.links.size && !tiesOn ? ` (${links(item.links.size)})` : '');
-            button.setAttribute('aria-pressed', String(!atlas && item === selected));
-
-            const offset = isPaired ? (side === 'left' ? -1 : 1) * (cell / 2 - 21) : 0;
-            const leftPx = x + offset;
-            button.style.left = leftPx + 'px';
-            button.style.top = y + 'px';
-            if (side) button.dataset.side = side;
-            if (isPaired) button.style.width = cell + 'px';
+            button.dataset.kind = item.kind;
+            button.dataset.side = side;
+            button.title = item.tooltip || item.title;
+            button.setAttribute('aria-label', item.title + ', ' + links(item.links.size));
+            // The editions are laid out for the width at hand; percentages let the buttons follow the zoom.
+            button.style.left = (x + (side === 'left' ? -1 : 1) * (cell / 2 - 21)) / worldW * 100 + '%';
+            button.style.top = y / worldH * 100 + '%';
+            button.style.width = cell / worldW * 100 + '%';
             button.style.setProperty('--dot', color(item.category));
-
-            // Organic Obsidian node sizing: scale encodes degree naturally without stamping numbers inside.
-            const degree = item.links.size;
-            const dotSize = tiesOn
-                ? 26
-                : item.kind === 'book'
-                    ? Math.min(20, Math.max(12, 10.5 + Math.log2(degree + 1) * 1.9))
-                    : item.kind === 'wiki'
-                        ? Math.min(13, Math.max(8, 7.5 + Math.log2(degree + 1) * 1.4))
-                        : Math.min(13, Math.max(6.5, 5.8 + Math.log2(degree + 1) * 1.5));
-            button.style.setProperty('--size', dotSize.toFixed(1) + 'px');
-            button.setAttribute('aria-label', item.title + ', ' + links(degree));
-
-            const star = document.createElement('span');
+            button.style.setProperty('--size', (item.kind === 'book' ? 16 : 10) + 'px');
+            const star = document.createElement('span'), label = document.createElement('span');
             star.className = 'wiki-star';
-            star.setAttribute('aria-hidden', 'true');
-            if (item.kind === 'book' && Number.isFinite(item.order)) {
-                const ord = document.createElement('span');
-                ord.className = 'wiki-order';
-                ord.textContent = String(item.order);
-                star.append(ord);
-            }
-            const label = document.createElement('span');
             label.className = 'wiki-label';
-            label.textContent = tiesOn ? look.name(item) : item.title;
+            label.textContent = item.title;
             button.append(star, label);
-
-            button.onmouseenter = () => setHover(item.id);
-            button.onmouseleave = () => { if (hoveredId === item.id) setHover(null); };
-            button.onfocus = () => setHover(item.id);
-            button.onblur = () => { if (hoveredId === item.id) setHover(null); };
-
-            button.onclick = event => {
-                if (button.dataset.dragged === '1') {
-                    delete button.dataset.dragged;
-                    event.preventDefault();
-                    return;
-                }
-                if (atlas) highlight(item);
-                else pick(item);
-            };
-            button.ondblclick = () => {
-                if (atlas) read(item);
-            };
-
+            button.onmouseenter = button.onfocus = () => light(item.id);
+            button.onmouseleave = button.onblur = () => light(null);
+            button.onclick = () => look(item);
+            button.ondblclick = () => read(item);
             canvas.append(button);
-            activeButtons.set(item.id, button);
+            buttons.set(item.id, button);
         }
-
-        // The strongest ties name their number first.
-        if (tiesOn) activeEdges.sort((a, b) => b.weight - a.weight);
-        fitCamera();
-
-        const bookCount = shown.filter(n => n.kind === 'book').length;
-        const noteCount = shown.filter(n => n.kind === 'note').length;
-        const wikiCount = shown.filter(n => n.kind === 'wiki').length;
-        const otherCount = shown.length - bookCount - noteCount - wikiCount;
-        const counts = [
-            bookCount && books(bookCount),
-            noteCount && t('atlas.conceptCount', { count: noteCount }),
-            wikiCount && t('atlas.wikiEntryCount', { count: wikiCount }),
-            otherCount && t('atlas.entryCount', { count: otherCount }),
-            links(tiesOn ? activeEdges.reduce((n, { weight }) => n + weight, 0) : activeEdges.length),
-            found > shown.length && t('wikiMap.mostFound', { count: found })
-        ];
-        el('tally').textContent = counts.filter(Boolean).join(' · ');
+        scaleEditions();
+        tally(shown, lines.length);
     }
 
     // ---- Metro / Story-Arc Swimlanes Board ----
     // Columns = Books in chronological reading order; Rows = Continuous plot arcs / shared themes.
     // Every event sits strictly inside its own book's column so temporal flow is unmistakable.
     function renderMetroBoard(shown, vw, term, categoryVal) {
-        activePositions = new Map();
-        activeEdges = [];
-        activeButtons = new Map();
-        activeAdjacency = new Map();
-        activeEntriesById = new Map(shown.map(item => [item.id, item]));
         syncLayoutSwitch();
 
         const shownIds = new Set(shown.map(e => e.id));
@@ -1639,9 +1058,6 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
             filteredLanes.push({ ...lane, stops, activeBookCount: distinctCols });
         }
 
-        // Those named so come first.
-        if (term) filteredLanes.sort((a, b) => holdsWords(b.title, term) - holdsWords(a.title, term));
-
         // Columns: show every book in current view (or only matching category books when category filtered).
         const activeCols = storyArcs.columns.filter(c => {
             if (!shownIds.has(c.book.id)) return false;
@@ -1661,134 +1077,263 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
             return;
         }
 
-        const headerW = vw < 540 ? 132 : 220;
-        // All books fit side by side as long as a column still holds its name.
-        const colW = Math.round(Math.max(vw < 540 ? 58 : 68, Math.min(180, Math.floor((vw - headerW - 14) / activeCols.length))) * metroZoom);
-        const gridW = activeCols.length * colW;
         const colIdxByOrig = new Map(activeCols.map((c, idx) => [c.col, idx]));
+        const headerW = vw < 540 ? 116 : vw < 680 ? 124 : 152;
+        // The books share the width of the screen as long as their names can be told apart; more of them move sideways.
+        const minColW = vw < 620 ? 128 : 44;
+        const maxColW = vw < 620 ? 176 : 240;
+        const fitColW = Math.floor((vw - headerW) / activeCols.length);
+        const baseColW = Math.max(minColW, Math.min(maxColW, fitColW));
+        metroMost = Math.max(1.55, 148 / baseColW);
+        const colW = Math.floor(baseColW * metroZoom);
+        // A narrow column writes its names in more lines; a very narrow one shows them when the reader points at a stop.
+        const isTight = colW < 92, labelLines = colW >= 128 ? 2 : 3;
+        const gridW = activeCols.length * colW;
+        const boardW = headerW + gridW;
+        const labelH = labelLines * 14 + 8;
+        const topPad = isTight ? 24 : labelH + 18, botPad = topPad;
+        const firstGap = isTight ? 24 : 40;
+        const labelGap = isTight ? 24 : labelH + 36;
+        const colReqHeight = n => (n <= 1 ? Math.max(94, topPad * 2 + 6) : n === 2 ? topPad + firstGap + botPad : topPad + firstGap + (n - 2) * labelGap + botPad);
+        const baseLaneH = colReqHeight(1);
 
         canvas.style.transform = '';
-        canvas.style.width = Math.max(vw - 14, headerW + gridW) + 'px';
+        canvas.style.width = Math.max(vw, boardW) + 'px';
         canvas.style.height = 'auto';
         el('fit').textContent = percent(Math.round(metroZoom * 100));
         el('out').disabled = metroZoom <= 0.75;
-        el('in').disabled = metroZoom >= 1.55;
+        el('in').disabled = metroZoom >= metroMost;
 
-        baseSelectionText = t('wikiMap.lanesHint');
-        el('map-name').textContent = baseSelectionText;
+        restingText = t(isTight ? 'wikiMap.lanesHintTight' : 'wikiMap.lanesHint');
+        el('map-name').textContent = restingText;
 
         const board = document.createElement('div');
-        board.className = 'wiki-metro-board';
+        board.className = 'wiki-metro-board' + (isTight ? ' is-tight' : '');
         board.style.setProperty('--metro-head-w', headerW + 'px');
         board.style.setProperty('--metro-col-w', colW + 'px');
+        board.style.setProperty('--metro-lines', labelLines);
+        board.style.setProperty('--metro-lane-h', baseLaneH + 'px');
+        board.style.width = boardW + 'px';
 
+        // 1. Top Book Column Header Row
         const headRow = document.createElement('div');
         headRow.className = 'wiki-metro-head';
         const corner = document.createElement('div');
         corner.className = 'wiki-metro-corner';
         corner.innerHTML = `<strong>${t(storyArcs.authored ? 'wikiMap.plot' : 'wikiMap.themeLine')}</strong><span>${t('wikiMap.lineCount', { count: filteredLanes.length })} · ${books(activeCols.length)}</span>`;
         headRow.append(corner);
-        for (const col of activeCols) {
+
+        const colsWrap = document.createElement('div');
+        colsWrap.className = 'wiki-metro-cols';
+        colsWrap.style.width = gridW + 'px';
+        activeCols.forEach((col, cIdx) => {
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'wiki-metro-col-head';
+            btn.style.left = (cIdx * colW) + 'px';
+            btn.style.width = colW + 'px';
             btn.style.setProperty('--dot', color(col.book.category));
             btn.title = t('wikiMap.focusBook', { title: col.fullTitle });
             const orb = document.createElement('span');
             orb.className = 'wiki-metro-col-orb';
-            orb.textContent = String(col.order);
+            orb.textContent = String(col.order ?? '');
             const lbl = document.createElement('span');
             lbl.className = 'wiki-metro-col-title';
             lbl.textContent = col.shortTitle;
             btn.append(orb, lbl);
-            btn.onclick = () => highlight(col.book);
-            headRow.append(btn);
-        }
+            btn.onclick = () => look(col.book);
+            colsWrap.append(btn);
+        });
+        headRow.append(colsWrap);
         board.append(headRow);
 
-        // A search opens what it found, as long as that can be overlooked.
-        const found = term && filteredLanes.length <= 4;
-        let totalStops = 0;
-        filteredLanes.forEach((lane, index) => {
-            const stops = lane.stops.filter(({ col }) => colIdxByOrig.has(col));
-            totalStops += stops.length;
-            const byCol = new Map();
-            for (const stop of stops) byCol.set(stop.col, [...(byCol.get(stop.col) || []), stop]);
-            const cols = [...byCol.keys()].sort((a, b) => a - b), at = col => (colIdxByOrig.get(col) + .5) * colW;
+        // 2. Swimlanes Body with Vertical Column Guides
+        const body = document.createElement('div');
+        body.className = 'wiki-metro-body';
 
-            const box = document.createElement('section');
-            box.className = 'wiki-metro-lane';
-            const row = document.createElement('button');
-            row.type = 'button';
-            row.className = 'wiki-metro-row';
-            row.title = lane.summary || lane.title;
-            const name = document.createElement('span');
-            name.className = 'wiki-metro-lane-head';
-            const title = document.createElement('strong');
-            title.textContent = lane.title;
-            const meta = document.createElement('span');
-            meta.textContent = `${books(cols.length)} · ${t('wikiMap.stops', { count: stops.length })}`;
-            name.append(title, meta);
-            const track = document.createElement('span');
+        const guides = document.createElement('div');
+        guides.className = 'wiki-metro-guides';
+        guides.setAttribute('aria-hidden', 'true');
+        guides.style.left = headerW + 'px';
+        guides.style.width = gridW + 'px';
+        activeCols.forEach((_, cIdx) => {
+            const g = document.createElement('span');
+            g.className = 'wiki-metro-guide';
+            g.style.left = ((cIdx + 0.5) * colW) + 'px';
+            guides.append(g);
+        });
+        body.append(guides);
+
+        const laneEls = new Map();
+        const applyLaneSpotlight = activeId => {
+            const target = activeId || pinnedLaneId;
+            board.classList.toggle('has-lane-focus', !!target);
+            for (const [id, elLane] of laneEls) {
+                elLane.classList.toggle('is-lane-active', id === target);
+            }
+        };
+
+        let totalStops = 0;
+        for (const lane of filteredLanes) {
+            const laneColor = METRO_LANE_COLORS[lane.colorIndex % METRO_LANE_COLORS.length];
+            const laneRow = document.createElement('div');
+            laneRow.className = 'wiki-metro-lane';
+            laneRow.dataset.laneId = lane.id;
+            laneRow.style.setProperty('--lane-color', laneColor);
+            laneEls.set(lane.id, laneRow);
+
+            const laneHead = document.createElement('button');
+            laneHead.type = 'button';
+            laneHead.className = 'wiki-metro-lane-head';
+            laneHead.title = lane.summary || lane.title;
+            const lTitle = document.createElement('strong');
+            lTitle.textContent = lane.title;
+            const lMeta = document.createElement('span');
+            lMeta.textContent = `${books(lane.activeBookCount)} · ${t('wikiMap.stops', { count: lane.stops.length })}`;
+            laneHead.append(lTitle, lMeta);
+            laneHead.onmouseenter = () => {
+                applyLaneSpotlight(lane.id);
+                el('map-name').textContent = `${lane.title}${lane.summary ? ' · ' + lane.summary : ''}`;
+            };
+            laneHead.onmouseleave = () => {
+                applyLaneSpotlight(null);
+                el('map-name').textContent = restingText;
+            };
+            laneHead.onclick = () => {
+                pinnedLaneId = pinnedLaneId === lane.id ? null : lane.id;
+                applyLaneSpotlight(null);
+                if (lane.entry) read(lane.entry);
+            };
+            laneRow.append(laneHead);
+
+            // Compute coordinates for every stop strictly on its own book column center.
+            // Expand lane height automatically whenever a single book column carries 2+ stops
+            // so labels stay 100% inside their own lane without ever overlapping neighbor lanes.
+            const byCol = new Map();
+            const mappedStops = [];
+            for (const s of lane.stops) {
+                const cIdx = colIdxByOrig.get(s.col);
+                if (cIdx == null) continue;
+                if (!byCol.has(cIdx)) byCol.set(cIdx, []);
+                const item = { ...s, cIdx };
+                byCol.get(cIdx).push(item);
+                mappedStops.push(item);
+            }
+            mappedStops.sort((a, b) => a.cIdx - b.cIdx || a.entry.id - b.entry.id);
+
+            const maxInCol = Math.max(1, ...[...byCol.values()].map(arr => arr.length));
+            const laneH = colReqHeight(maxInCol);
+            const midY = laneH / 2;
+            laneRow.style.minHeight = laneH + 'px';
+
+            const track = document.createElement('div');
             track.className = 'wiki-metro-track';
             track.style.width = gridW + 'px';
-            const line = document.createElement('span');
-            line.className = 'wiki-metro-line';
-            line.style.left = at(cols[0]) + 'px';
-            line.style.width = at(cols.at(-1)) - at(cols[0]) + 'px';
-            track.append(line);
-            for (const col of cols) {
+            track.style.height = laneH + 'px';
+
+            const pts = [];
+            let prevPlacedCol = -99;
+            let prevLabelBelow = true;
+            for (const s of mappedStops) {
+                const groupInCol = byCol.get(s.cIdx) || [s];
+                const slot = groupInCol.indexOf(s);
+                const x = (s.cIdx + 0.5) * colW;
+                let y = midY;
+                let labelAbove = false;
+                if (groupInCol.length > 1) {
+                    const offsetY = (laneH - colReqHeight(groupInCol.length)) / 2;
+                    y = slot === 0
+                        ? offsetY + topPad
+                        : offsetY + topPad + firstGap + (slot - 1) * labelGap;
+                    labelAbove = slot === 0;
+                } else {
+                    // Alternate above/below for consecutive adjacent columns so labels never collide.
+                    labelAbove = (s.cIdx - prevPlacedCol <= 1) ? prevLabelBelow : false;
+                }
+                prevPlacedCol = s.cIdx;
+                prevLabelBelow = !labelAbove;
+                pts.push({ ...s, x, y, labelAbove });
+            }
+
+            // SVG Glowing Metro Track + Directional Chevrons
+            const svg = document.createElementNS(svgNS, 'svg');
+            svg.setAttribute('viewBox', `0 0 ${gridW} ${laneH}`);
+            svg.setAttribute('class', 'wiki-metro-svg');
+            svg.setAttribute('aria-hidden', 'true');
+            for (let i = 1; i < pts.length; i++) {
+                const a = pts[i - 1], b = pts[i];
+                const seg = document.createElementNS(svgNS, 'path');
+                if (Math.abs(a.y - b.y) < 1) {
+                    seg.setAttribute('d', `M${a.x.toFixed(1)} ${a.y.toFixed(1)} L${b.x.toFixed(1)} ${b.y.toFixed(1)}`);
+                } else {
+                    const mx = ((a.x + b.x) / 2).toFixed(1);
+                    seg.setAttribute('d', `M${a.x.toFixed(1)} ${a.y.toFixed(1)} C${mx} ${a.y.toFixed(1)}, ${mx} ${b.y.toFixed(1)}, ${b.x.toFixed(1)} ${b.y.toFixed(1)}`);
+                }
+                seg.setAttribute('class', 'wiki-metro-line');
+                svg.append(seg);
+
+                // Subtle directional chevron at midpoint when crossing columns
+                if (b.x - a.x >= 44) {
+                    const cxm = (a.x + b.x) / 2;
+                    const cym = (a.y + b.y) / 2;
+                    const chev = document.createElementNS(svgNS, 'path');
+                    chev.setAttribute('d', `M${(cxm - 3.5).toFixed(1)} ${(cym - 3.5).toFixed(1)} L${(cxm + 2.5).toFixed(1)} ${cym.toFixed(1)} L${(cxm - 3.5).toFixed(1)} ${(cym + 3.5).toFixed(1)}`);
+                    chev.setAttribute('class', 'wiki-metro-chevron');
+                    svg.append(chev);
+                }
+            }
+            track.append(svg);
+
+            // Interactive Station Stops
+            for (const pt of pts) {
+                totalStops++;
+                const stopBtn = document.createElement('button');
+                stopBtn.type = 'button';
+                stopBtn.className = 'wiki-metro-stop ' + (pt.labelAbove ? 'is-above' : 'is-below') + (isTight && gridW - pt.x < 90 ? ' is-last' : '');
+                if (selectedStopId === pt.entry.id) stopBtn.classList.add('is-selected');
+                stopBtn.dataset.id = String(pt.entry.id);
+                stopBtn.style.left = pt.x.toFixed(1) + 'px';
+                stopBtn.style.top = pt.y.toFixed(1) + 'px';
+                const colMeta = activeCols[pt.cIdx];
+                stopBtn.title = `${pt.entry.title} (${colMeta.fullTitle})${pt.why ? '\n' + pt.why : ''}`;
+
                 const dot = document.createElement('span');
                 dot.className = 'wiki-metro-dot';
-                dot.style.left = at(col) + 'px';
-                dot.textContent = String(byCol.get(col).length);
-                track.append(dot);
-            }
-            row.append(name, track);
+                const lbl = document.createElement('span');
+                lbl.className = 'wiki-metro-stop-label';
+                const lblText = document.createElement('span');
+                lblText.className = 'wiki-metro-stop-text';
+                lblText.textContent = pt.entry.title;
+                lbl.append(lblText);
+                stopBtn.append(dot, lbl);
 
-            const details = document.createElement('div');
-            details.className = 'wiki-metro-stops';
-            details.style.width = Math.min(vw - 14, headerW + gridW) + 'px';
-            const fill = () => {
-                if (details.childElementCount) return;
-                if (lane.summary) {
-                    const summary = document.createElement('p');
-                    summary.textContent = lane.summary;
-                    details.append(summary);
-                }
-                for (const col of cols) {
-                    const { order, shortTitle } = activeCols[colIdxByOrig.get(col)];
-                    const part = document.createElement('div');
-                    const heading = document.createElement('h4');
-                    heading.textContent = `${order} · ${shortTitle}`;
-                    part.append(heading);
-                    for (const stop of byCol.get(col)) {
-                        const button = document.createElement('button');
-                        button.type = 'button';
-                        button.className = 'wiki-metro-stop';
-                        button.textContent = stop.entry.title;
-                        button.title = [stop.relation, stop.why].filter(Boolean).join(' — ') || stop.entry.title;
-                        button.onclick = () => read(stop.entry);
-                        part.append(button);
-                    }
-                    details.append(part);
-                }
-            };
-            const show = open => {
-                if (open) fill();
-                details.hidden = !open;
-                row.setAttribute('aria-expanded', String(open));
-            };
-            // The first one stands open, to show what is behind the others.
-            show(openLanes.has(lane.id) || found || (!openLanes.size && !term && index === 0));
-            row.onclick = () => {
-                const open = details.hidden;
-                openLanes[open ? 'add' : 'delete'](lane.id);
-                show(open);
-            };
-            box.append(row, details);
-            board.append(box);
-        });
+                stopBtn.onmouseenter = () => {
+                    applyLaneSpotlight(lane.id);
+                    const info = [`${colMeta.order ? 'K' + colMeta.order : colMeta.shortTitle} · ${pt.entry.title}`];
+                    if (pt.relation) info.push(pt.relation);
+                    else if (pt.why) info.push(pt.why.slice(0, 110));
+                    el('map-name').textContent = info.join(' — ');
+                };
+                stopBtn.onmouseleave = () => {
+                    applyLaneSpotlight(null);
+                    el('map-name').textContent = restingText;
+                };
+                stopBtn.onclick = () => {
+                    selectedStopId = pt.entry.id;
+                    for (const elS of board.querySelectorAll('.wiki-metro-stop.is-selected')) elS.classList.remove('is-selected');
+                    stopBtn.classList.add('is-selected');
+                    pinnedLaneId = lane.id;
+                    applyLaneSpotlight(null);
+                    read(pt.entry);
+                };
+                track.append(stopBtn);
+            }
+
+            laneRow.append(track);
+            body.append(laneRow);
+        }
+
+        board.append(body);
 
         if (!storyArcs.authored) {
             const foot = document.createElement('div');
@@ -1798,282 +1343,87 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
         }
 
         canvas.append(board);
+        applyLaneSpotlight(null);
         el('tally').textContent = `${books(activeCols.length)} · ${t('wikiMap.lanes', { count: filteredLanes.length })} · ${t('wikiMap.stops', { count: totalStops })}`;
     }
 
-    /** Opens what `item` is tied to, with `other` only the ties of the two; null leads back to the whole map. */
-    function highlight(item, other = null) {
-        const previous = expanded;
-        if (item !== previous) showLocalNotes = false;
+    /** Turns the map to an entry, or back to the whole. */
+    function highlight(item) {
+        if (item !== expanded) page = 0;
         expanded = item;
-        peer = other;
-        pan.scrollLeft = pan.scrollTop = 0;
-        draw(true);
-        const back = [...canvas.querySelectorAll('button.wiki-point')].find(b => b.dataset.id === String(previous?.id));
-        (item ? reset : back)?.focus({ preventScroll: true });
-    }
-    const stepBack = () => highlight(peer ? expanded : null);
-
-    /** Room for a board of HTML, which scrolls and has nothing to zoom. */
-    function clearForBoard() {
-        activePositions = new Map();
-        activeEdges = [];
-        activeButtons = new Map();
-        activeAdjacency = new Map();
-        activeEntriesById = new Map();
-        syncLayoutSwitch();
-        canvas.style.transform = '';
-        canvas.style.width = '100%';
-        canvas.style.height = 'auto';
-        el('fit').textContent = percent(100);
-        el('in').disabled = el('out').disabled = true;
+        draw();
     }
 
-    function renderResults(results, term) {
-        clearForBoard();
-        if (!expanded && term !== lastTerm) pan.scrollTop = 0;
-        lastTerm = term;
-        const listed = results.slice(0, MOST_LISTED);
-        canvas.append(resultBoard(listed, term, new Map(entries.filter(({ kind }) => kind === 'book').map(book => [book.id, book])), {
-            ...look, ties: entry => [...entry.links].filter(([id, type]) => type !== 'local' && !entry.ownerBookIds?.has(id) && entries[id]?.kind !== 'theme').length
-        }));
-        el('tally').textContent = [t('wikiMap.found', { count: results.length }), results.length > listed.length && t('wikiMap.firstOf', { count: listed.length })].filter(Boolean).join(' · ');
+    /** What the reader does on the map: the text of the entry comes below it at once, without leaving the map. */
+    function look(item) {
+        highlight(item);
+        options.onLook?.(item);
     }
-
-    /** The ties of a book or concept, or of two books, as rows. */
-    function renderBoard(entry, other) {
-        clearForBoard();
-        const name = el('map-name');
-        if (other) {
-            const rows = tiesBetween(ties, entry, other);
-            canvas.append(pairBoard(entry, other, rows, look));
-            name.textContent = baseSelectionText = `${look.name(entry)} ↔ ${look.name(other)}`;
-            el('tally').textContent = `${books(2)} · ${links(rows.length)}`;
-            return;
-        }
-        const groupsOf = tiesByBook(entry, entries, ties), tied = groupsOf.reduce((n, { rows }) => n + rows.length, 0);
-        const local = entry.kind === 'book' ? entries.filter(({ id, kind, ownerBookIds }) => kind !== 'book' && kind !== 'theme'
-            && entry.links.has(id) && ownerBookIds?.has(entry.id)) : [];
-        const showLocal = showLocalNotes || !groupsOf.length;
-        canvas.append(focusBoard(entry, groupsOf, look, showLocal ? local : []));
-        localToggleBtn.hidden = !local.length || !groupsOf.length;
-        localToggleBtn.textContent = showLocal ? t('wikiMap.onlyBridges') : t('wikiMap.localNotes', { count: local.length });
-        localToggleBtn.setAttribute('aria-pressed', String(showLocal));
-        const across = entry.kind === 'book' ? groupsOf.length : groupsOf.filter(({ book }) => !entry.ownerBookIds?.has(book.id)).length;
-        name.textContent = baseSelectionText = [entry.title, across && t('wikiMap.linkedBooks', { count: across }), tied && links(tied)].filter(Boolean).join(' · ');
-        el('tally').textContent = [books(groupsOf.length + (entry.kind === 'book')), links(tied)].join(' · ');
-    }
-
-    // --- Interactive Obsidian Pointer Engine: Pan canvas, Wheel zoom, Live Node Drag ---
-    let pointerState = null;
-
-    const onPointerDown = event => {
-        if (isPaired || isMetro || event.button !== 0) return;
-        if (event.target.closest('.wiki-canvas-hud, .has-ties .wiki-edge-label')) return;
-        const nodeBtn = event.target.closest('button.wiki-point');
-        if (nodeBtn) {
-            const nodeId = Number(nodeBtn.dataset.id);
-            const pos = activePositions.get(nodeId);
-            if (!pos) return;
-            pointerState = {
-                mode: 'node',
-                pointerId: event.pointerId,
-                nodeId,
-                btn: nodeBtn,
-                startClientX: event.clientX,
-                startClientY: event.clientY,
-                originX: pos.x,
-                originY: pos.y,
-                moved: false,
-                captured: false
-            };
-            return;
-        }
-        camSpringActive = false;
-        pointerState = {
-            mode: 'pan',
-            pointerId: event.pointerId,
-            startClientX: event.clientX,
-            startClientY: event.clientY,
-            lastClientX: event.clientX,
-            lastClientY: event.clientY,
-            originCamX: cam.x,
-            originCamY: cam.y,
-            moved: false,
-            captured: false
-        };
-    };
-
-    const onPointerMove = event => {
-        if (!pointerState || pointerState.pointerId !== event.pointerId) return;
-        const dx = event.clientX - pointerState.startClientX;
-        const dy = event.clientY - pointerState.startClientY;
-        if (!pointerState.moved && Math.hypot(dx, dy) > 5) {
-            pointerState.moved = true;
-            if (!pointerState.captured) {
-                try { pan.setPointerCapture(event.pointerId); pointerState.captured = true; } catch {}
-            }
-            if (pointerState.mode === 'pan') {
-                pan.classList.add('is-panning');
-            } else if (pointerState.mode === 'node') {
-                pointerState.btn.classList.add('is-dragging');
-                setHover(pointerState.nodeId);
-            }
-        }
-        if (!pointerState.moved) return;
-
-        if (pointerState.mode === 'pan') {
-            const prevCamX = cam.x;
-            const prevCamY = cam.y;
-            const lim = camLimits(cam.k);
-            cam.x = rubberBand(pointerState.originCamX + dx, lim.minX, lim.maxX);
-            cam.y = rubberBand(pointerState.originCamY + dy, lim.minY, lim.maxY);
-            pointerState.lastClientX = event.clientX;
-            pointerState.lastClientY = event.clientY;
-            applyCamera();
-            impulsePanSway(cam.x - prevCamX, cam.y - prevCamY);
-        } else if (pointerState.mode === 'node') {
-            const pos = activePositions.get(pointerState.nodeId);
-            if (!pos) return;
-            const prevX = pos.x;
-            const prevY = pos.y;
-            pos.x = pointerState.originX + dx / cam.k;
-            pos.y = pointerState.originY + dy / cam.k;
-            pointerState.btn.style.left = pos.x + 'px';
-            pointerState.btn.style.top = pos.y + 'px';
-
-            // Subtle elastic spring tug on direct neighbors so the web feels physically alive.
-            const stepX = pos.x - prevX;
-            const stepY = pos.y - prevY;
-            const neighbors = activeAdjacency.get(pointerState.nodeId);
-            if (neighbors) {
-                for (const nbId of neighbors) {
-                    const nbPos = activePositions.get(nbId);
-                    const nbBtn = activeButtons.get(nbId);
-                    if (!nbPos || !nbBtn) continue;
-                    nbPos.x += stepX * 0.08;
-                    nbPos.y += stepY * 0.08;
-                    nbBtn.style.left = nbPos.x + 'px';
-                    nbBtn.style.top = nbPos.y + 'px';
-                    refreshNodeEdges(nbId);
-                }
-            }
-            refreshNodeEdges(pointerState.nodeId);
-        }
-    };
-
-    const endPointer = event => {
-        if (!pointerState || pointerState.pointerId !== event.pointerId) return;
-        const st = pointerState;
-        pointerState = null;
-        pan.classList.remove('is-panning');
-        if (st.captured) {
-            try { pan.releasePointerCapture(event.pointerId); } catch {}
-        }
-        if (st.mode === 'node') {
-            st.btn.classList.remove('is-dragging');
-            if (st.moved) {
-                st.btn.dataset.dragged = '1';
-                updateLabelVisibility();
-            }
-        } else if (st.mode === 'pan') {
-            if (st.moved) {
-                const lim = camLimits(cam.k);
-                if (cam.x < lim.minX || cam.x > lim.maxX || cam.y < lim.minY || cam.y > lim.maxY) {
-                    camSpringActive = true;
-                    ensurePhysicsLoop();
-                }
-            }
-        }
-    };
-
-    const onWheel = event => {
-        if (isPaired || isMetro) return;
-        if (!activeButtons.size) return;
-        event.preventDefault();
-        const rect = pan.getBoundingClientRect();
-        const anchorX = event.clientX - rect.left;
-        const anchorY = event.clientY - rect.top;
-        const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
-        zoomAround(cam.k * factor, anchorX, anchorY);
-    };
 
     hud.onclick = event => {
-        const btn = event.target.closest('[data-action]');
-        if (!btn) return;
-        if (btn.dataset.action === 'full') setFull(!frame.classList.contains('is-full'));
-        if (btn.dataset.action === 'shuffle') {
+        const action = event.target.closest('[data-action]')?.dataset.action;
+        if (action === 'full') setFull(!frame.classList.contains('is-full'));
+        if (action === 'fit') {
+            if (isMetro) {
+                metroZoom = 1;
+                pinnedLaneId = null;
+                pan.scrollLeft = 0;
+                draw();
+            } else net.fit();
+        }
+        if (action === 'shuffle') {
             seedOffset = (seedOffset + 1) % 1000;
-            draw(true);
+            look(null);
         }
-        if (btn.dataset.action === 'mode-metro' && (layoutMode !== 'metro' || expanded)) {
-            layoutMode = 'metro';
-            expanded = peer = null;
-            pan.scrollLeft = 0;
-            pan.scrollTop = 0;
-            draw(true);
-        }
-        if (btn.dataset.action === 'mode-flow' && (layoutMode !== 'flow' || expanded)) {
-            layoutMode = 'flow';
-            expanded = peer = null;
-            pan.scrollLeft = 0;
-            pan.scrollTop = 0;
-            draw(true);
-        }
-        if (btn.dataset.action === 'mode-constellation' && (layoutMode !== 'constellation' || expanded)) {
-            layoutMode = 'constellation';
-            expanded = peer = null;
-            pan.scrollLeft = 0;
-            pan.scrollTop = 0;
-            draw(true);
+        const mode = action?.match(/^mode-(.+)/)?.[1];
+        if (mode && (layoutMode !== mode || expanded)) {
+            layoutMode = mode;
+            pinnedLaneId = null;
+            pan.scrollLeft = pan.scrollTop = 0;
+            look(null);
         }
     };
+    viewSwitch.onclick = event => {
+        const mode = event.target.closest('[data-action]')?.dataset.action.replace('view-', '');
+        if (!mode || (mode === viewMode && !expanded)) return;
+        viewMode = mode;
+        look(null);
+    };
 
-    pan.addEventListener('pointerdown', onPointerDown);
-    pan.addEventListener('pointermove', onPointerMove);
-    pan.addEventListener('pointerup', endPointer);
-    pan.addEventListener('pointercancel', endPointer);
-    pan.addEventListener('wheel', onWheel, { passive: false });
-
-    reset.onclick = stepBack;
+    reset.onclick = () => look(null);
     open.onclick = () => { if (expanded) read(expanded); };
     el('map').onkeydown = event => {
         if (event.key !== 'Escape') return;
-        if (expanded) stepBack();
+        if (expanded) look(null);
         else if (frame.classList.contains('is-full')) void setFull(false);
     };
 
-    const centerZoom = next => {
-        const vw = pan.clientWidth || 800;
-        const vh = pan.clientHeight || 560;
-        zoomAround(next, vw / 2, vh / 2);
+    const step = way => {
+        if (isMetro) { metroZoom = Math.min(metroMost, Math.max(0.75, +(metroZoom + way * 0.15 * Math.max(1, metroMost / 1.55)).toFixed(2))); draw(); }
+        else if (isPaired) { pairZoom = Math.min(2, Math.max(0.75, pairZoom + way * 0.25)); scaleEditions(); }
+        else net.zoom(way > 0 ? 1.3 : 1 / 1.3);
     };
-    el('in').onclick = () => {
-        if (isMetro) { metroZoom = Math.min(1.55, +(metroZoom + 0.15).toFixed(2)); draw(); return; }
-        centerZoom(cam.k + 0.25);
-    };
-    el('out').onclick = () => {
-        if (isMetro) { metroZoom = Math.max(0.75, +(metroZoom - 0.15).toFixed(2)); draw(); return; }
-        centerZoom(cam.k - 0.25);
-    };
+    el('in').onclick = () => step(1);
+    el('out').onclick = () => step(-1);
     el('fit').onclick = () => {
-        if (isMetro) { metroZoom = 1; pan.scrollLeft = 0; draw(); return; }
-        fitCamera();
+        if (isMetro) { metroZoom = 1; pinnedLaneId = null; pan.scrollLeft = 0; draw(); }
+        else if (isPaired) { pairZoom = 1; scaleEditions(); }
+        else net.fit();
     };
-    shared.onchange = focus.onchange = category.onchange = query.oninput = () => { expanded = peer = null; draw(); };
+    shared.onchange = focus.onchange = category.onchange = query.oninput = () => look(null);
 
     let lastWidth = 0;
     const observer = new ResizeObserver(() => {
-        if (pan.clientWidth === lastWidth) return;
+        const wide = pan.clientWidth !== lastWidth;
         lastWidth = pan.clientWidth;
-        draw();
+        if (isMetro || isPaired || expanded || !net.resize()) { if (wide || expanded) draw(); }
     });
     observer.observe(pan);
 
     return {
         select(entry) {
             if (atlas) {
-                if (expanded !== entry || peer) highlight(entry);
+                if (expanded !== entry) highlight(entry);
                 return;
             }
             selected = entry;
@@ -2081,30 +1431,20 @@ export function mountWikiMap(groups, entries, pick, options = {}) {
             draw();
         },
         dispose() {
-            if (rafId != null && typeof cancelAnimationFrame === 'function') {
-                cancelAnimationFrame(rafId);
-                rafId = null;
-            }
-            sway.clear();
-            camSpringActive = false;
             observer.disconnect();
             document.removeEventListener('fullscreenchange', onFullscreen);
-            pan.removeEventListener('pointerdown', onPointerDown);
-            pan.removeEventListener('pointermove', onPointerMove);
-            pan.removeEventListener('pointerup', endPointer);
-            pan.removeEventListener('pointercancel', endPointer);
-            pan.removeEventListener('wheel', onWheel);
+            net.dispose();
             hud.remove();
-            localToggleBtn.hidden = true;
-            localToggleBtn.onclick = null;
-            pan.classList.remove('is-panning', 'is-comparing', 'is-metro');
+            viewSwitch.remove();
+            moreBtn.hidden = true;
+            moreBtn.onclick = null;
+            pan.classList.remove('is-comparing', 'is-metro');
             reset.onclick = open.onclick = el('map').onkeydown = null;
             selection.hidden = true;
             el('focus-label').hidden = false;
             nameShared('wiki.showSharedSources');
-            canvas.style.transform = '';
-            delete canvas.dataset.zoomTier;
-            canvas.classList.remove('is-revealing', 'has-ties', 'atlas-canvas', 'is-comparing', 'is-metro', 'compact-comparison', 'has-hover');
+            canvas.removeAttribute('style');
+            canvas.classList.remove('atlas-canvas', 'is-comparing', 'is-metro', 'compact-comparison', 'has-hover');
             shared.onchange = focus.onchange = category.onchange = query.oninput = null;
             el('in').onclick = el('out').onclick = el('fit').onclick = null;
             query.value = '';

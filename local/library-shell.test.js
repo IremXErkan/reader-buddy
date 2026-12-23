@@ -109,7 +109,7 @@ test('a scanned PDF that is given its text later is written anew', async t => {
     fs.writeFileSync(path.join(dir, 'x.pdf'), 'x');
     const chatBooks = createChatBooks({ books, pdfText, pdfPathFor: () => path.join(dir, 'x.pdf'), archivePathFor: () => null, textLayers: null });
     const shell = createLibraryShell({ chatBooks, dataDir: dir }).forBook('u1', 'scan');
-    assert.match(await shell.run('cat books/*'), /metin katmanı oluşturulmamış/);
+    assert.match(await shell.run('cat books/*'), /no text layer yet/);
     editions.push({ id: 'layer', editionKind: 'text-layer', editionOf: 'scan', userId: 'u1', fileName: 'x.pdf', textLayer: { updatedAt: 5 } });
     assert.match(await shell.run('cat books/*'), /Found words/);
 });

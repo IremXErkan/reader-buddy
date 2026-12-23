@@ -141,18 +141,18 @@ function createCharacters({ books, wikiModel, pageModel, model, portraits }) {
         const says = [...new Set([...own, ...person.paragraphs.flatMap(({ personaTraits = [] }) => personaTraits)])].slice(0, 24);
         const part = (title, lines) => (lines.length ? [title, ...lines] : []);
         const about = [
-            ...part('Şu anki hâli:', (page?.lead || []).map(line)),
-            ...part('Kişiliği ve konuşma biçimi:', [...told(page, 'personality'), ...notes.filter(({ personaTraits }) => personaTraits?.length)].map(line)),
-            ...(says.length ? ['Kitaptan sözler ve ifadeler: ' + says.map(phrase => `“${phrase}”`).join(' ')] : []),
-            ...part('Görünüşü:', told(page, 'look').map(line)),
-            ...(page?.links.length ? ['Yakınları ve bağları: ' + page.links.slice(0, 20).map(({ to, relation }) => `${to} (${relation})`).join(', ')] : [])
+            ...part('How they stand now:', (page?.lead || []).map(line)),
+            ...part('Personality and way of talking:', [...told(page, 'personality'), ...notes.filter(({ personaTraits }) => personaTraits?.length)].map(line)),
+            ...(says.length ? ['Words and expressions from the book: ' + says.map(phrase => `“${phrase}”`).join(' ')] : []),
+            ...part('Appearance:', told(page, 'look').map(line)),
+            ...(page?.links.length ? ['People close to them and ties: ' + page.links.slice(0, 20).map(({ to, relation }) => `${to} (${relation})`).join(', ')] : [])
         ].join('\n').slice(0, MAX_PROFILE_CHARS);
         // What happened to them, book by book; where it does not fit, the oldest goes first.
         const events = [...cutoffs.keys()].flatMap(home => (written.has(home)
             ? told({ sections: (page?.sections || []).filter(({ bookId: of }) => of === home) }, 'story', 'other')
             : notes.filter(({ bookId: of, personaTraits }) => of === home && !personaTraits?.length))).map(line);
         while (events.length && about.length + events.join('\n').length > MAX_PROFILE_CHARS) events.shift();
-        return { id, name, profile: [about, ...part('Okurun şimdiye kadar öğrendikleri:', events)].filter(Boolean).join('\n') };
+        return { id, name, profile: [about, ...part('What the reader has learned so far:', events)].filter(Boolean).join('\n') };
     }
 
     async function draw(uid, { id, bookId, style, run, agyHome, signal, report, unlimited = false }) {

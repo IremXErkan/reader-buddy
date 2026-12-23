@@ -71,7 +71,7 @@ const SHARED_BROWSER_FILES = [
     'reader-link-history.js', 'reader-link-history.css', 'epub-pagination.js', 'reader-book-layout.js', 'epub-object-view.js',
     'page-turn.js', 'page-turn.css', 'reader-tts.js', 'reader-theme.css', 'reader-toc.js', 'reader-search.js',
     'reader-app.js', 'reader-chat.js', 'reader-character.js', 'reader-calls.js', 'reader-wiki.js', 'wiki-page.js', 'wiki-work.js', 'wiki-remark.js', 'wiki-concept-map.js', 'wiki-library.js', 'wiki-sources.js', 'wiki-links.js',
-    'wiki-map.js', 'wiki-map-boards.js', 'wiki-filter.js', 'book-metadata.js', 'style.css', 'reader-position.js', 'reader-device.js',
+    'wiki-map.js', 'wiki-map-search.js', 'wiki-map-canvas.js', 'wiki-map-ties.js', 'wiki-filter.js', 'book-metadata.js', 'style.css', 'reader-position.js', 'reader-device.js',
     'reader-bookmark.js', 'reader-notes.js', 'reader-auth.js', 'pdf-math.js', 'reader-cloud-speech.js',
     'edge-speech.js', 'speech-client.js', 'text-layer-meta.mjs',
     'reader-book-edit.js', 'reader-library-cards.js', 'reader-text-menu.js', 'reader-confirm.js',

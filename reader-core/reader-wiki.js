@@ -91,7 +91,7 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
             const found = versions.find(v => v.id === versionId)
                 || versions.find(v => v.bookId === bookId && (v.id === 'unified:' + bookId || v.id === 'atlas:' + bookId))
                 || { bookId, id: versionId };
-            void openVersion(seriesOf(bookId) || found, articleTitle ? new URLSearchParams({ title: articleTitle }) : null);
+            void openVersion(found.earlier ? found : seriesOf(bookId) || found, articleTitle ? new URLSearchParams({ title: articleTitle }) : null);
         }
     });
     const model = el('model');
@@ -331,7 +331,7 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
             || latest(written.filter(v => !v.fromAtlas).map(v => v.bookId)) || latest(written.map(v => v.bookId));
         choose(requested || items[0]?.book.id, { open: !version });
         // A volume's own wiki is read within that of its series.
-        if (version && selection) void openVersion(seriesOf(version.bookId) || version, params);
+        if (version && selection) void openVersion(version.earlier ? version : seriesOf(version.bookId) || version, params);
     }
 
     function renderVersions() {
@@ -346,13 +346,14 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
             const within = series && version !== series && !(version.memberBookIds?.length > 1);
             const name = within ? volumeName(recordOf(version.bookId)) : version === series ? `${series.seriesName} · ${t('wikiView.sharedBy', { count: series.memberBookIds.length })}` : place(version);
             // What a volume gave to the common wiki is read there; here it can only be taken out.
-            const open = within ? node('div') : button('', () => openVersion(version));
+            const closed = within && !version.earlier;
+            const open = closed ? node('div') : button('', () => openVersion(version));
             const label = node('span');
             const scope = version.boundary;
             label.append(node('strong', name), node('small', date(version.created) + ' · ' + modelLabel(version) +
-                (version.fromAtlas ? ' · ' + t('wikiView.syncedWithMap') : '') +
+                (version.fromAtlas ? ' · ' + t('wikiView.syncedWithMap') : '') + (version.earlier ? ' · ' + t('wikiView.earlierReading') : '') +
                 (scope?.web ? ' · ' + t('wikiView.withEarlier') : '') + (scope ? '' : ' · ' + t('wikiView.maySpoil'))));
-            open.append(label, ...(within ? [] : [node('span', t('wikiView.open'))]));
+            open.append(label, ...(closed ? [] : [node('span', t('wikiView.open'))]));
             const row = node('div', '', 'wiki-version');
             container.append(row);
             row.append(open);
@@ -853,6 +854,7 @@ export function createReaderWiki({ accounts, send, connect, download, readPages,
         const { bookId } = body;
         canRedo = !wiki.fromAtlas && !wiki.series;
         if (wiki.series) el('title').textContent = wiki.seriesName;
+        else if (versions.find(v => v.id === wiki.id)?.earlier) el('title').textContent = recordOf(bookId)?.title || wiki.books?.[0]?.title || '';
         if (!versions.some(v => v.id === wiki.id)) {
             versions.unshift({
                 bookId,

@@ -863,3 +863,25 @@ Bu devir notu, kullanıcının 21 Aralık 2026 saat 22:44’te (İstanbul) `main
 **Herkese açık kopya:** `IremXErkan/reader-buddy` için gizli bilgi, `.env`, anahtar ve iç notlar olmadan ayrı bir kopya hazırlandı; ilk hâliyle tek commit olarak gönderilir.
 
 **Sıradaki adım:** canlıya almadan önce sunucuda süren yapay zekâ işi olmadığına bakmak; deponun görünürlüğünü İrem açar.
+
+## 2026-12-23 06:10 (+03:00) · main · Harita tuvale geçti, wiki kayıtları korunur, harita ve sohbet promptları düzeltildi
+
+**Kullanıcı isteği:** 17 kitaplık harita donuyordu; bağlar ve üzerlerindeki kısa cümleler kalsın, yakınlaştıkça derinleşsin, istenince bütün kavramlar bir arada görünsün. Seriler şeritlerde yan yana dursun; yana kaydırma yalnız çok kitapta olsun. Prompt eleştirisinden bilinçli tercih olmayanlar düzeltilsin. Yeni okuma eski wikinin üzerine yazmasın.
+
+**Neden:** ağ 1100 DOM düğümü ve 2351 SVG yolu çiziyordu. Fihrist başlıkları wiki maddesine yalnız ad benzerliğiyle bağlanıyordu. Bağlantı kuran çağrı kavramın özetini değil alıntısını görüyordu. Haritanın wikisi tek kayıttı, her okuma onu değiştiriyordu.
+
+**Uygulanan (Local ve VPS ortak):**
+- Harita: `wiki-map-canvas.js`, `wiki-map-ties.js`, `wiki-map-search.js` (yeni), `wiki-map-boards.js` kalktı; seçilen kavramın metni haritanın altında açılır, fihrist haritanın hemen altında. Şerit sütunu en az 44 px, sığmayan kitaplar yana kayar.
+- Wiki: önceki okuma `unified:<kitap>@<tarih>` olarak saklanır (“Önceki okuma”); eski harita kendi wikisine bağlanır, harita silinince wiki de geri döner.
+- Promptlar: fihrist başlığı `wikiArticle` ile maddesini söyler; birleştirme çağrıları özet alır ve hesap sunuyorsa yüksek düşünme düzeyiyle gider; sohbet promptu İngilizce, yanıt dili son satırda.
+- `local/scripts/compare-maps.js`: kayıtlı haritaları ölçer.
+
+**Bilinçli tercihler (değişmedi):** normal sohbette spoiler koruması prompt kuralıdır, bağ kuralı katıdır, etiketler serbesttir, okuma adımında araçlar açıktır.
+
+**Doğrulama:** sunucu testleri 387/387, okuyucu testleri `^local:` 41/41, `^vps:` 40/40. Gerçek Gemini Helium ile yerelde: Harry Potter 1-2-3'te kitaplar arası bağ 15 → 53 (eskisi 17 kitapla kurulmuştu, karşılaştırma tam eşit değil; birkaç bağ zorlama). IPC artımlı eklendi: 2 çağrı, 27 sn, 53 bağın hepsi korundu, fihristte 9/9 başlık maddesine açılıyor (eskiden 2/12). Şeritler 204 kitapla denendi.
+
+**Doğrulanmayan:** 17 kitabın yeni promptlarla kurulumu, token harcaması, sohbetin İngilizce promptla gerçek yanıtları.
+
+**Bilinen sınır:** harita bitince wiki sayfaları kendiliğinden yazılmaya başlar ve kotadan harcar. Wikide üretilen resim “Model çağrıları” listesine düşmez.
+
+**Sıradaki adım:** canlıda “Sıfırdan yeniden kur”; değişmeyen roman okumaları kayıttan gelir, kurgu dışı kitaplar yeniden okunur.

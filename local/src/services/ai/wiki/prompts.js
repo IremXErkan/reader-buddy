@@ -96,6 +96,9 @@ function buildClassifyPrompt(titles, stage = 'catalog') {
     ].join('\n');
 }
 
+// The index opens the wiki from a topic; matched by name alone, most topics find no entry.
+const TOPIC_ENTRY_RULE = ' Add "wikiArticle" with the exact title of the entry in "wiki" that explains the topic, whenever there is one; several topics may share an entry.';
+
 /** One stretch of a book, read once for both the map and the wiki. The map comes first in the answer. */
 function buildUnifiedChunkPrompt({
     title,
@@ -119,7 +122,7 @@ function buildUnifiedChunkPrompt({
             links: [{ from: 'Node Title', to: 'Other Node Title', relation: 'natural relation label', why: 'Concrete grounded explanation.' }],
             themes: [{ title: 'Arc or Thread', summary: 'How this passage develops it.', source: 'P1#1' }]
         },
-        ...(isNonfiction ? { topics: [{ title: 'Concise Topic Heading', source: 'P1#1' }] } : {}),
+        ...(isNonfiction ? { topics: [{ title: 'Concise Topic Heading', source: 'P1#1', wikiArticle: 'Entry Title' }] } : {}),
         wiki: { groups: [{ title: 'Natural Category', articles: [{ title: 'Entry Title', paragraphs: [
             { text: 'Self-contained paragraph with [[Related Entry]] links.', source: 'P1#1', visualTraits: [] }
         ] }, ...(isNonfiction ? [] : [{ title: 'Character Name', character: 'female | male | other', paragraphs: [
@@ -140,8 +143,8 @@ function buildUnifiedChunkPrompt({
             '- This book continues a series. "earlierVolumes" holds the notes of the volumes before it, in order. When this stretch brings back, continues, answers, mirrors or overturns something from them, note it even if it looks minor on its own, and say in the summary what it goes back to and in which volume. Do not repeat earlier notes it does not touch, and never cite an earlier volume in "source".'
         ] : []),
         ...(isNonfiction ? [course
-            ? '- "topics": in reading order, each distinct concept or method of the course in "course" actually taught here, with a passage tag in "source". Skip generic headings such as Introduction or Summary, exercises and questions; [] if nothing new is taught.'
-            : '- "topics": in reading order, the subjects covered here with a passage tag in "source": each concept or method taught in a textbook or technical guide, only the broad subjects in general nonfiction. Skip generic headings such as Introduction or Summary, exercises and questions; [] if nothing new is covered.'] : []),
+            ? '- "topics": in reading order, each distinct concept or method of the course in "course" actually taught here, with a passage tag in "source". Skip generic headings such as Introduction or Summary, exercises and questions; [] if nothing new is taught.' + TOPIC_ENTRY_RULE
+            : '- "topics": in reading order, the subjects covered here with a passage tag in "source": each concept or method taught in a textbook or technical guide, only the broad subjects in general nonfiction. Skip generic headings such as Introduction or Summary, exercises and questions; [] if nothing new is covered.' + TOPIC_ENTRY_RULE] : []),
         'WIKI:',
         '- "wiki.groups": let categories and the number of entries follow from what this stretch contains. The other stretches of the book are read separately and joined by title, so give an entry the plain name the book itself uses most.',
         '- Each paragraph is self-contained and tells one chronological stage at its own passage tag, so that later developments can be hidden from a reader who is not there yet.',
@@ -276,7 +279,7 @@ const LINK_RULE = 'A link between two books states what the books themselves hol
 
 function buildSynthesisPrompt({ inventory, language = DEFAULT_LANGUAGE, editionInstruction = EDITION_INSTRUCTION }) {
     return [
-        'Synthesize a free-labeled Semantic Concept Map across the provided book inventories.',
+        'Synthesize a free-labeled Semantic Concept Map across the provided book inventories. Each concept comes with a "summary" of what the book says about it: judge by that, not by the title alone.',
         languageRule(language),
         'Goal: Reveal the genuine intellectual and narrative structure of the library with zero filler or artificial quotas.',
         'Rules:',
@@ -323,7 +326,7 @@ function buildSeriesPrompt({ payload, last = true, language = DEFAULT_LANGUAGE }
 
 function buildCritiquePrompt({ existing, books, language = DEFAULT_LANGUAGE }) {
     return [
-        'Review the library map and identify any genuinely substantive cross-cluster connections between books in DIFFERENT groups that were missed.',
+        'Review the library map and identify any genuinely substantive cross-cluster connections between books in DIFFERENT groups that were missed. Judge each concept by its "summary", not by the title alone.',
         languageRule(language),
         'Rules:',
         '- Pick ONLY pairs from two different groups and two different books not already in "existing" that share deep, concrete conceptual or narrative substance.',
@@ -343,7 +346,7 @@ function buildIncrementalSynthesisPrompt({
     editionInstruction = EDITION_INSTRUCTION
 }) {
     return [
-        'Incrementally update the existing library semantic map. Unchanged books, clusters, and their existing valid links are preserved; integrate "changedBooks" cleanly.',
+        'Incrementally update the existing library semantic map. Unchanged books, clusters, and their existing valid links are preserved; integrate "changedBooks" cleanly. Judge each concept by its "summary", not by the title alone.',
         languageRule(language),
         unassignedCount > 0
             ? (maxNewGroups > 0

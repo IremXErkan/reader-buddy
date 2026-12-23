@@ -88,7 +88,7 @@ async function safeWorkspacePath(rootDir, target = '.') {
 
 function textOf(entry, loaded) {
     const parts = [`# ${entry.title} (${loaded.pdf ? 'PDF' : 'EPUB'})`, ''];
-    if (!loaded.hasText) parts.push(loaded.pdf ? '(Bu PDF için henüz metin katmanı oluşturulmamış.)' : '(Okunabilir metin bulunamadı.)');
+    if (!loaded.hasText) parts.push(loaded.pdf ? '(This PDF has no text layer yet.)' : '(No readable text found.)');
     else for (const { index, page, title, text } of loaded.sections) {
         if (text) parts.push(`[[SEC:${index}|PAGE:${page ?? ''}|${title}]]`, wrapSectionText(text), '');
     }

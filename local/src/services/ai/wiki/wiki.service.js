@@ -3,7 +3,7 @@
 // rests on. The common wiki of a series is drawn from the wikis of its volumes in series-wiki.service.js.
 
 const { randomUUID } = require('node:crypto');
-const { createWikiModel } = require('../../../models/wiki.model');
+const { createWikiModel, isEarlier } = require('../../../models/wiki.model');
 const { createWikiPageModel, subjectKey } = require('../../../models/wiki-page.model');
 const { httpError } = require('../../../utils/http-error');
 const { t } = require('../../../utils/locale');
@@ -600,6 +600,7 @@ function createWiki({ db, books, pdfText, pdfPathFor, chatBooks = null, libraryS
                     boundary: row.boundary ? JSON.parse(row.boundary) : null,
                     modular: !!row.modular,
                     fromAtlas: !!row.fromAtlas,
+                    ...(isEarlier(row.id) ? { earlier: true } : {}),
                     kind: row.kind || null,
                     seriesName: row.seriesName || '',
                     memberBookIds: Array.isArray(parsedBooks) ? parsedBooks.map(b => b.bookId) : [row.bookId]

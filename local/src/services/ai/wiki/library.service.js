@@ -13,7 +13,7 @@ const { pdfSearchText } = require('../../../../../reader-core/reader-search.js')
 const { isStructuralHeading } = require('../../../../../reader-core/wiki-sources.js');
 const { atlasDocToWiki } = require('../../../../../reader-core/wiki-library.js');
 const { createLibraryModel } = require('../../../models/library.model');
-const { createWikiModel } = require('../../../models/wiki.model');
+const { createWikiModel, readingScope, earlierScope, isEarlier } = require('../../../models/wiki.model');
 const { httpError } = require('../../../utils/http-error');
 const { textKey, t, withLocale, worded } = require('../../../utils/locale');
 const { clean, sha256 } = require('../../../utils/text');
@@ -70,6 +70,7 @@ function layerSignature(layer) {
 const VERSION_ID_RE = /^[A-Za-z0-9._-]{1,120}$/;
 const topicWordsKey = text => clean(String(text || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' '));
 
+const list = value => (Array.isArray(value) ? value : []);
 function safeParseJson(value) {
     if (typeof value !== 'string' || !value) return null;
     try { return JSON.parse(value); } catch { return null; }
@@ -437,7 +438,24 @@ function createLibraryWiki({ db, books, pdfText, pdfPathFor, archivePathFor, tex
         };
     }
 
-    function syncAtlasDocsToWikis(uid, graph) {
+    const earlierWikis = (uid, bookId) => wikiModel.listVersions(uid).filter(row => row.bookId === bookId && isEarlier(row.id))
+        .map(({ id }) => ({ id, groups: JSON.stringify(safeParseJson(wikiModel.get(uid, bookId, id).data)?.groups) }));
+
+    /** Puts `groups`, the wiki of a new reading, in the place of the one before, which stays among the saved wikis. */
+    function keepReading(uid, bookId, groups) {
+        const next = JSON.stringify(groups), row = wikiModel.get(uid, bookId, readingScope(bookId)), before = safeParseJson(row?.data);
+        const earlier = earlierWikis(uid, bookId);
+        // A reading that is taken up again leaves the list of the earlier ones.
+        for (const { id, groups: old } of earlier) if (old === next) wikiModel.remove(uid, bookId, id);
+        const held = JSON.stringify(before?.groups);
+        if (!before?.groups?.length || held === next || earlier.some(({ groups: old }) => old === held)) return;
+        let created = Number(before.created) || Date.now();
+        while (wikiModel.get(uid, bookId, earlierScope(bookId, created))) created++;
+        wikiModel.insert(uid, bookId, earlierScope(bookId, created), row.data);
+    }
+
+    /** `amended`: the same reading with corrections in it, no new one. */
+    function syncAtlasDocsToWikis(uid, graph, { amended = false } = {}) {
         if (!graph || !Array.isArray(graph.documents)) return 0;
         let synced = 0;
         for (const doc of graph.documents) {
@@ -445,15 +463,17 @@ function createLibraryWiki({ db, books, pdfText, pdfPathFor, archivePathFor, tex
             const book = books.get(doc.id);
             if (!visible(book, uid)) continue;
             const legacyScopeId = 'atlas:' + doc.id;
-            const unifiedScopeId = 'unified:' + doc.id;
+            const unifiedScopeId = readingScope(doc.id);
             if (doc.reusedWiki) {
                 wikiModel.remove(uid, doc.id, legacyScopeId);
+                keepReading(uid, doc.id, null);
                 wikiModel.remove(uid, doc.id, unifiedScopeId);
                 continue;
             }
             const unifiedRecord = buildUnifiedWikiRecord(doc, graph);
             if (unifiedRecord) {
                 wikiModel.remove(uid, doc.id, legacyScopeId);
+                if (!amended) keepReading(uid, doc.id, unifiedRecord.groups);
                 wikiModel.upsert(uid, doc.id, unifiedScopeId, JSON.stringify(unifiedRecord));
                 synced++;
                 continue;
@@ -521,6 +541,24 @@ function createLibraryWiki({ db, books, pdfText, pdfPathFor, archivePathFor, tex
         }
     }
 
+    /** An earlier map leads to the wikis of its own reading: `wikiId` names the one of a book that has been read anew since. */
+    function linkEarlierWikis(uid, graph) {
+        const own = new Map();
+        for (const doc of list(graph.documents)) {
+            if (!doc?.wikiGroups?.length) continue;
+            const groups = JSON.stringify(doc.wikiGroups), wiki = earlierWikis(uid, doc.id).find(kept => kept.groups === groups);
+            if (!wiki) continue;
+            doc.wikiId = wiki.id;
+            own.set(doc.id, new Map(doc.wikiGroups.flatMap(group => list(group.articles)).map(({ title }, articleIndex) =>
+                [topicWordsKey(title), { bookId: doc.id, versionId: wiki.id, articleIndex, articleTitle: title }]).reverse()));
+        }
+        for (const item of list(graph.topicIndex).flatMap(group => list(group?.items))) {
+            if (!own.has(item?.bookId)) continue;
+            const entries = own.get(item.bookId), ref = entries.get(topicWordsKey(item.wikiArticle || item.title)) || entries.get(topicWordsKey(item.title));
+            if (ref) item.wikiRef = ref; else delete item.wikiRef;
+        }
+    }
+
     function seedCurrentVersion(uid) {
         const row = model.getMap(uid);
         if (!row?.graph) return null;
@@ -581,6 +619,7 @@ function createLibraryWiki({ db, books, pdfText, pdfPathFor, archivePathFor, tex
         stripLegacyStudyData(graph);
         sanitizeTopicIndex(graph);
         attachTopicWikiRefs(uid, graph);
+        linkEarlierWikis(uid, graph);
         const ownedTargets = docs.filter(d => visible(books.get(d?.id), uid));
         const entries = loadVisibleWikiEntries({ db, books, uid, targets: ownedTargets, includeAll: true });
         const refVisible = wikiRefVisible(entries);
@@ -631,6 +670,8 @@ function createLibraryWiki({ db, books, pdfText, pdfPathFor, archivePathFor, tex
                     contextMode: newestMeta.contextMode || currentState?.contextMode || 'stateless'
                 };
                 model.saveMapAndGraph(uid, JSON.stringify(nextState), newest.graph);
+                // The wikis of the books go back together with it.
+                syncAtlasDocsToWikis(uid, safeParseJson(newest.graph));
             } else {
                 model.deleteMap(uid);
             }
@@ -1082,7 +1123,9 @@ function createLibraryWiki({ db, books, pdfText, pdfPathFor, archivePathFor, tex
         const synthRun = (prompt, meta = {}) => run(prompt, {
             ...meta,
             books: synthBooks,
-            loadBookSources: synthLoadBookSources
+            loadBookSources: synthLoadBookSources,
+            // A handful of calls that see the whole library at once; what they miss, nothing finds later.
+            thinking: 'high'
         });
         const synth = await synthesizeIncremental({
             prevGraph,
@@ -1265,14 +1308,16 @@ function createLibraryWiki({ db, books, pdfText, pdfPathFor, archivePathFor, tex
         if (!doc?.wikiGroups) throw httpError(404, t('server.remarkNoSessions'));
         doc.wikiGroups = edit(doc.wikiGroups);
         doc.remarks = [...(doc.remarks || []), remark];
-        model.saveMapAndGraph(uid, row.state, JSON.stringify(graph));
+        const graphJson = JSON.stringify(graph);
+        model.saveMapAndGraph(uid, row.state, graphJson);
+        model.amendVersion(uid, Number(graph.created), graphJson);
         const kept = safeParseJson(model.getNote(uid, bookId, key));
         if (kept) {
             const answer = kept.data || kept;
             answer.wikiGroups = edit(answer.wikiGroups || []);
             model.saveNote(uid, bookId, key, JSON.stringify(kept));
         }
-        syncAtlasDocsToWikis(uid, { ...graph, documents: [doc] });
+        syncAtlasDocsToWikis(uid, { ...graph, documents: [doc] }, { amended: true });
         void syncUserVault(uid, 'wiki').catch(err => console.warn('Obsidian vault sync warning:', err.message));
     }
 

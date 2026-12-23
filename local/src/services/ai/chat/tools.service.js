@@ -85,10 +85,10 @@ function createPiTools({ Type, workspaceDir, chatBooks, catalog, addSource, emit
     const bookCatalogTool = {
         name: 'book_catalog',
         label: 'Kitap Kataloğu',
-        description: 'Kullanıcının kütüphanesindeki kitapları, seri/cilt bilgisini, çalışma dizini dosya adlarını ve kullanıcının güncel okuma sınırını listeler.',
+        description: 'Lists the books of the reader\'s library with series and volume, their file names in the working folder and how far the reader has read.',
         promptSnippet: 'List library books, series relations, and user reading boundaries',
         parameters: Type.Object({
-            offset: Type.Optional(Type.Number({ description: 'Sonraki katalog sayfası için önceki yanıttaki nextOffset değeri.' }))
+            offset: Type.Optional(Type.Number({ description: 'nextOffset of the previous answer, for the next page of the catalog.' }))
         }),
         async execute(_id, params) {
             const ctx = turnCtx();
@@ -109,23 +109,23 @@ function createPiTools({ Type, workspaceDir, chatBooks, catalog, addSource, emit
     const bookSearchTool = {
         name: 'book_search',
         label: 'Kitapta Ara',
-        description: 'Aktif kitapta, serinin diğer kitaplarında veya seçili tüm kütüphanede kelime/ifade arar. Tüm kitapta arayabilir ve her sonuçta okuma sınırı dışındaysa beyondBoundary=true işaretler.',
+        description: 'Searches for a word or phrase in the open book, the other books of its series or the whole selected library. It searches whole books and marks every hit past the reading position with beyondBoundary=true.',
         promptSnippet: 'Search inside open book, series volumes, or library (returns source IDs S1, S2...)',
         parameters: Type.Object({
-            query: Type.String({ description: 'Aranacak kısa kelime veya ifade' }),
-            book: Type.Optional(Type.String({ description: 'Hedef kitap (B0, B1, kitap adı, "scope" veya "all")' }))
+            query: Type.String({ description: 'Short word or phrase to search for, in the language of the book' }),
+            book: Type.Optional(Type.String({ description: 'Book to search (B0, B1, title, "scope" or "all")' }))
         }),
         async execute(_id, params) {
             const ctx = turnCtx();
             const query = String(params?.query || '').trim();
-            if (!query) return { content: [{ type: 'text', text: 'Arama ifadesi boş.' }], details: {} };
+            if (!query) return { content: [{ type: 'text', text: 'The search phrase is empty.' }], details: {} };
             const targetToken = params?.book;
             let targets = [];
             if (targetToken === 'all') {
                 targets = ctx.catalog.items.filter(item => item.access.canInspectFull);
             } else if (targetToken && targetToken !== 'scope') {
                 const resolved = ctx.catalog.resolve(String(targetToken));
-                if (!resolved) return { content: [{ type: 'text', text: 'Katalogda böyle bir kitap bulunamadı.' }], details: {} };
+                if (!resolved) return { content: [{ type: 'text', text: 'No such book in the catalog.' }], details: {} };
                 targets = [resolved];
             } else {
                 targets = ctx.catalog.items.filter(item => item.access.inScope && item.access.canInspectFull);
@@ -164,18 +164,18 @@ function createPiTools({ Type, workspaceDir, chatBooks, catalog, addSource, emit
     const bookReadTool = {
         name: 'book_read',
         label: 'Kitap Oku',
-        description: 'Belirtilen kitabın istenen sayfa (PDF) veya bölüm (EPUB) aralığını okur ve tıklanabilir kaynak kimliği üretir.',
+        description: 'Reads a range of pages (PDF) or sections (EPUB) of a book and gives a clickable source id.',
         promptSnippet: 'Read specific pages or chapters of a book with source IDs',
         parameters: Type.Object({
-            book: Type.Optional(Type.String({ description: 'Hedef kitap (B0, B1, "current" veya kitap adı)' })),
-            from: Type.Optional(Type.Number({ description: 'Başlangıç sayfa veya 1-tabanlı bölüm numarası' })),
-            to: Type.Optional(Type.Number({ description: 'Bitiş sayfa veya bölüm numarası' })),
-            offset: Type.Optional(Type.Number({ description: 'Bölüm içi karakter başlangıcı' }))
+            book: Type.Optional(Type.String({ description: 'Book to read (B0, B1, "current" or title)' })),
+            from: Type.Optional(Type.Number({ description: 'First page or section, counted from 1' })),
+            to: Type.Optional(Type.Number({ description: 'Last page or section' })),
+            offset: Type.Optional(Type.Number({ description: 'Character offset within the section' }))
         }),
         async execute(_id, params) {
             const ctx = turnCtx();
             const entry = ctx.catalog.resolve(String(params?.book || 'current'));
-            if (!entry) return { content: [{ type: 'text', text: 'Katalogda böyle bir kitap bulunamadı.' }], details: {} };
+            if (!entry) return { content: [{ type: 'text', text: 'No such book in the catalog.' }], details: {} };
             const from = Number(params?.from ?? 1) || 1;
             const to = Number(params?.to ?? from) || from;
             const offset = Number(params?.offset ?? 0) || 0;
@@ -205,15 +205,15 @@ function createPiTools({ Type, workspaceDir, chatBooks, catalog, addSource, emit
     const bookTocTool = {
         name: 'book_toc',
         label: 'İçindekiler',
-        description: 'Kitabın bölüm veya sayfa başlıklarını listeler (okuma sınırı dışındakiler beyondBoundary:true ile işaretlenir).',
+        description: 'Lists the section or page headings of a book (those past the reading position are marked beyondBoundary:true).',
         promptSnippet: 'List table of contents / sections for a book',
         parameters: Type.Object({
-            book: Type.Optional(Type.String({ description: 'Hedef kitap (B0, "current" veya kitap adı)' }))
+            book: Type.Optional(Type.String({ description: 'Book (B0, "current" or title)' }))
         }),
         async execute(_id, params) {
             const ctx = turnCtx();
             const entry = ctx.catalog.resolve(String(params?.book || 'current'));
-            if (!entry) return { content: [{ type: 'text', text: 'Katalogda böyle bir kitap bulunamadı.' }], details: {} };
+            if (!entry) return { content: [{ type: 'text', text: 'No such book in the catalog.' }], details: {} };
             ctx.emit?.({ status: t('server.checkingToc', { title: entry.title }) });
             const res = await ctx.chatBooks.tocBook(entry, ctx.signal);
             return { content: [{ type: 'text', text: JSON.stringify(res, null, 2) }], details: { book: res.ref } };
@@ -231,7 +231,7 @@ function createPiTools({ Type, workspaceDir, chatBooks, catalog, addSource, emit
             const text = texts.get(hit[1]), at = Number(hit[3]) - 1;
             if (!text[at] || text[at].startsWith('[[SEC:')) continue;
             const { sourceId, beyondBoundary } = registerBookLineSource(entry, text, at, text[at]);
-            lines[i] = `[${sourceId}${beyondBoundary ? ' | OKUMA SINIRI DIŞI' : ''}] ${line}`;
+            lines[i] = `[${sourceId}${beyondBoundary ? ' | BEYOND READING POSITION' : ''}] ${line}`;
             marked++;
         }
         return lines.join('\n');
@@ -260,12 +260,12 @@ function createPiTools({ Type, workspaceDir, chatBooks, catalog, addSource, emit
     const readTool = {
         name: 'read',
         label: 'read',
-        description: '`bash` ile bulunan bir kitap metin dosyasının (books/….txt) belirtilen satır aralığını okur ve tıklanabilir [S#] kaynağı verir.',
+        description: 'Reads a range of lines of a book text file found with `bash` (books/….txt) and gives a clickable [S#] source.',
         promptSnippet: 'Read lines from a workspace book file',
         parameters: Type.Object({
-            path: Type.String({ description: 'Çalışma dizini içindeki dosya adı' }),
-            offset: Type.Optional(Type.Number({ description: '1-tabanlı başlangıç satır numarası' })),
-            limit: Type.Optional(Type.Number({ description: 'Okunacak maksimum satır sayısı' }))
+            path: Type.String({ description: 'File name in the working folder' }),
+            offset: Type.Optional(Type.Number({ description: 'First line, counted from 1' })),
+            limit: Type.Optional(Type.Number({ description: 'Most lines to read' }))
         }),
         async execute(_id, params) {
             const ctx = turnCtx();
@@ -277,7 +277,7 @@ function createPiTools({ Type, workspaceDir, chatBooks, catalog, addSource, emit
             const { resolved, rel } = await safeWorkspacePath(ws.books, maybeEntry ? ws.fileByRef.get(maybeEntry.ref) : path.basename(targetArg));
             // Only what this chat may open: the folder is shared with the reader's other chats.
             const raw = maybeEntry ? await fsp.readFile(resolved, 'utf8').catch(() => null) : null;
-            if (raw == null) return { content: [{ type: 'text', text: `Dosya bulunamadı: ${rel}` }], details: {} };
+            if (raw == null) return { content: [{ type: 'text', text: `File not found: ${rel}` }], details: {} };
             const lines = raw.split('\n');
             const start = Math.max(1, Number(params?.offset) || 1);
             const limit = Math.max(1, Math.min(MAX_READ_LINES, Number(params?.limit) || 120));
@@ -287,11 +287,11 @@ function createPiTools({ Type, workspaceDir, chatBooks, catalog, addSource, emit
             if (entry) {
                 const quote = slice.find(l => l.trim() && !l.startsWith('[[')) || '';
                 const meta = registerBookLineSource(entry, lines, start - 1, quote);
-                header = `[${meta.sourceId}: ${entry.title} · ${meta.sectionTitle}${meta.beyondBoundary ? ' · OKUMA SINIRI DIŞI' : ''}]\n`;
+                header = `[${meta.sourceId}: ${entry.title} · ${meta.sectionTitle}${meta.beyondBoundary ? ' · BEYOND READING POSITION' : ''}]\n`;
             }
             const numbered = slice.map((line, i) => `${start + i}: ${line}`).join('\n').slice(0, MAX_READ_CHARS);
             return {
-                content: [{ type: 'text', text: `${header}${numbered}\n[Satır ${start}-${Math.min(lines.length, start + slice.length - 1)} / ${lines.length}]` }],
+                content: [{ type: 'text', text: `${header}${numbered}\n[Lines ${start}-${Math.min(lines.length, start + slice.length - 1)} / ${lines.length}]` }],
                 details: { file: rel, totalLines: lines.length }
             };
         }
@@ -314,21 +314,21 @@ function createPiTools({ Type, workspaceDir, chatBooks, catalog, addSource, emit
         const vaultSearchTool = {
             name: 'vault_search',
             label: 'Bilgi Kasasında Ara',
-            description: 'Markdown kasasındaki kitap notlarını, görünür wiki maddelerini ve çalışma yollarını kullanıcının seçtiği modda arar ve doğrudan bağlı notları döndürür.',
+            description: 'Searches the book notes, visible wiki entries and study paths of the Markdown vault in the mode the reader has chosen and returns directly linked notes with them.',
             promptSnippet: 'Search the user’s Markdown vault and return linked notes. The user controls search mode.',
             parameters: Type.Object({
-                query: Type.String({ description: 'Aranacak kavram, terim, kitap adı veya soru' }),
-                limit: Type.Optional(Type.Number({ description: 'En fazla sonuç sayısı (1-15, varsayılan 8)' }))
+                query: Type.String({ description: 'Concept, term, book title or question to search for' }),
+                limit: Type.Optional(Type.Number({ description: 'Most results (1-15, default 8)' }))
             }),
             async execute(_id, params) {
                 const ctx = turnCtx();
                 const dir = ctx.vaultDir;
-                if (!dir) return { content: [{ type: 'text', text: 'Bilgi kasası henüz oluşturulmamış.' }], details: {} };
+                if (!dir) return { content: [{ type: 'text', text: 'The vault has not been created yet.' }], details: {} };
                 const q = String(params?.query || '').trim();
-                if (!q) return { content: [{ type: 'text', text: 'Arama sorgusu boş.' }], details: {} };
+                if (!q) return { content: [{ type: 'text', text: 'The search query is empty.' }], details: {} };
                 const summary = await vaultSummary(dir);
                 if (!summary.exists) {
-                    return { content: [{ type: 'text', text: 'Bilgi kasasında henüz kayıtlı harita veya wiki notu yok.' }], details: { count: 0 } };
+                    return { content: [{ type: 'text', text: 'The vault holds no map or wiki notes yet.' }], details: { count: 0 } };
                 }
                 ctx.emit?.({ status: t('server.searchingVault', { query: q.slice(0, 40) }) });
                 const res = await getSearch(ctx).searchVault(dir, q, {
@@ -346,21 +346,21 @@ function createPiTools({ Type, workspaceDir, chatBooks, catalog, addSource, emit
         const vaultGraphTool = {
             name: 'vault_graph',
             label: 'Bilgi Grafı İncele',
-            description: 'Obsidian bilgi kasasının ana dizinini (_index.md) okur, belirli bir notun içeriği ile gelen/giden [[wikilink]] bağlantılarını inceler veya iki kitap/kavram arasındaki en kısa bağlantı yolunu bulur.',
+            description: 'Reads the index of the Obsidian vault (_index.md), looks at one note with its incoming and outgoing [[wikilink]] links, or finds the shortest path of links between two books or concepts.',
             promptSnippet: 'Inspect Obsidian vault _index.md, note backlinks/outlinks/neighbors, or shortest conceptual path between two notes',
             parameters: Type.Object({
-                action: Type.Optional(Type.String({ description: '"index" (varsayılan), "note" (not içeriği ve bağları), "path" (iki not arası en kısa yol)' })),
-                note: Type.Optional(Type.String({ description: 'Not yolu, başlığı veya book:<bookId> (action="note" veya "path" başlangıcı)' })),
-                to: Type.Optional(Type.String({ description: 'Hedef not yolu veya başlığı (yalnız action="path")' })),
-                depth: Type.Optional(Type.Number({ description: 'Komşuluk derinliği (1-2, varsayılan 1)' }))
+                action: Type.Optional(Type.String({ description: '"index" (default), "note" (a note and its links), "path" (shortest path between two notes)' })),
+                note: Type.Optional(Type.String({ description: 'Path or title of the note, or book:<bookId> (for "note", or where "path" starts)' })),
+                to: Type.Optional(Type.String({ description: 'Path or title of the target note (only for "path")' })),
+                depth: Type.Optional(Type.Number({ description: 'Depth of neighbours (1-2, default 1)' }))
             }),
             async execute(_id, params) {
                 const ctx = turnCtx();
                 const dir = ctx.vaultDir;
-                if (!dir) return { content: [{ type: 'text', text: 'Bilgi kasası henüz oluşturulmamış.' }], details: {} };
+                if (!dir) return { content: [{ type: 'text', text: 'The vault has not been created yet.' }], details: {} };
                 const summary = await vaultSummary(dir);
                 if (!summary.exists) {
-                    return { content: [{ type: 'text', text: 'Bilgi kasasında henüz kayıtlı harita veya wiki notu yok.' }], details: { count: 0 } };
+                    return { content: [{ type: 'text', text: 'The vault holds no map or wiki notes yet.' }], details: { count: 0 } };
                 }
                 const action = String(params?.action || 'index').toLowerCase();
                 ctx.emit?.({ status: t('server.toolGraph') });
@@ -382,7 +382,7 @@ function createPiTools({ Type, workspaceDir, chatBooks, catalog, addSource, emit
                 if (action === 'path') {
                     const chain = graph.shortestPath(params?.note, params?.to);
                     if (!chain) {
-                        return { content: [{ type: 'text', text: 'İki not arasında doğrudan veya dolaylı bağlantı yolu bulunamadı.' }], details: { found: false } };
+                        return { content: [{ type: 'text', text: 'No direct or indirect path between the two notes.' }], details: { found: false } };
                     }
                     const detailed = chain.map(p => {
                         const n = graph.resolveNode(p);
@@ -396,7 +396,7 @@ function createPiTools({ Type, workspaceDir, chatBooks, catalog, addSource, emit
 
                 const target = graph.resolveNode(params?.note);
                 if (!target) {
-                    return { content: [{ type: 'text', text: `Kasa içinde eşleşen not bulunamadı: ${params?.note || ''}` }], details: { found: false } };
+                    return { content: [{ type: 'text', text: `No matching note in the vault: ${params?.note || ''}` }], details: { found: false } };
                 }
                 const { resolved } = await safeWorkspacePath(dir, target.path);
                 const raw = await fsp.readFile(resolved, 'utf8').catch(() => '');

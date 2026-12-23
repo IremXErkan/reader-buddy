@@ -415,6 +415,11 @@ export function WikiWorkspace() {
                         </section>
                     </section>
 
+                    <section id="wiki-topic-index" className="wiki-topic-index" hidden aria-labelledby="wiki-topic-index-title">
+                        <h3 id="wiki-topic-index-title">{t('wiki.topicIndex')}</h3>
+                        <div id="wiki-topic-index-list" />
+                    </section>
+
                     <section id="wiki-concept" className="wiki-concept" hidden aria-label={t('wiki.connections')} />
 
                     <div id="wiki-columns">
@@ -468,10 +473,6 @@ export function WikiWorkspace() {
                     <section id="wiki-atlas-saved" className="atlas-saved" hidden aria-labelledby="wiki-atlas-saved-label">
                         <h3 id="wiki-atlas-saved-label">{t('wiki.savedMaps')}</h3>
                         <div id="wiki-atlas-versions" />
-                    </section>
-                    <section id="wiki-topic-index" className="wiki-topic-index" hidden aria-labelledby="wiki-topic-index-title">
-                        <h3 id="wiki-topic-index-title">{t('wiki.topicIndex')}</h3>
-                        <div id="wiki-topic-index-list" />
                     </section>
                 </div>
             </div>

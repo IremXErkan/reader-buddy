@@ -1,6 +1,7 @@
 'use strict';
 // Resolves spoiler-safe visible book wiki entries for the Library Atlas / Obsidian vault overlay.
 
+const { isEarlier } = require('../../../models/wiki.model');
 const { seriesInfo } = require('../../../../../reader-core/wiki-sources.js');
 const { filterModularWiki, normalizeBookCutoff } = require('../../../../../reader-core/wiki-filter.js');
 const { clean, stripWikiMarkup } = require('../../../utils/text');
@@ -42,7 +43,7 @@ function loadVisibleWikiEntries({ db, books, uid, targets = [], includeAll = fal
 
     for (const row of rows) {
         const rowId = String(row.id || '');
-        if (rowId.startsWith('atlas:')) continue;
+        if (rowId.startsWith('atlas:') || isEarlier(rowId)) continue;
         if (!includeUnified && rowId.startsWith('unified:')) continue;
         const ownerBook = bookById.get(row.bookId);
         if (!ownerBook) continue;
